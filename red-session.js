@@ -9,11 +9,12 @@ function gamePid(){
 function setup({base,call,invalidate,onVerified=()=>{},game=gamePid,clock=Date.now,write,notify}){
  const intent=path.join(base,'red-intent.json');
  const enabled=()=>{try{return JSON.parse(fs.readFileSync(intent,'utf8')).enabled===true}catch{return false}};
+ let lastDetach=null;
  let at=0,pid=null,seated=false,caps=null,next=0,failures=0,reason='Waiting for connect',epoch=crypto.randomUUID(),last=null;
  const ready=()=>enabled()&&seated&&at>0&&clock()>=at&&clock()-at<45000;
  function clear(msg,detach=false){
   at=0;reason=msg;invalidate();
-  if(detach){caps=null;seated=false;last=null;epoch=crypto.randomUUID()}
+  if(detach){lastDetach={at:new Date(clock()).toISOString(),reason:msg,gamePid:pid};caps=null;seated=false;last=null;epoch=crypto.randomUUID()}
   notify();
  }
  function delay(msg,detach=false){
@@ -44,7 +45,7 @@ function setup({base,call,invalidate,onVerified=()=>{},game=gamePid,clock=Date.n
   if(!explicit&&clock()<next)return {ok:ready(),error:reason};
   try{
    const current=game();
-   if(!current)return delay('Waiting for game',true);
+   if(!current)return delay('Game process check unavailable; retrying without abandoning seat');
    if(current!==pid){clear('Game changed',true);pid=current}
    let joinedResult=null;
    if(!seated){
@@ -57,7 +58,9 @@ function setup({base,call,invalidate,onVerified=()=>{},game=gamePid,clock=Date.n
     seated=true;caps=Object.fromEntries(Object.entries(joinedResult).filter(([k])=>/order|allow|capabilit/i.test(k)));
    }
    const r=await call('state',{pilot:'RED'});
-   if(game()!==pid)return delay('Game changed during check',true);
+   const after=game();
+   if(!after)return delay('Game process check unavailable after state; retrying without abandoning seat');
+   if(after!==pid)return delay('Game changed during check',true);
    if(!accept(r))return {ok:false,error:reason};
    return {...(joinedResult||{ok:true,already_joined:true}),capabilities:caps};
   }catch(e){return delay(e.message)}
@@ -70,7 +73,7 @@ function setup({base,call,invalidate,onVerified=()=>{},game=gamePid,clock=Date.n
  }
  return {probe,ready,accept,release,enabled,revoked,revoke,delay,
   due:()=>enabled()&&clock()>=next,
-  snapshot:()=>({verifiedAt:at||null,gamePid:pid,epoch,nextProbe:next,failures,reason,desired:enabled()}),
+  snapshot:()=>({verifiedAt:at||null,gamePid:pid,epoch,nextProbe:next,failures,reason,lastDetach,desired:enabled()}),
   sameGame:()=>ready()&&pid===game(),caps:()=>caps,epoch:()=>epoch};
 }
 function watcher(base,launch=cp.spawn,clock=Date.now){

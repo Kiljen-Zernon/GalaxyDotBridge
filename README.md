@@ -3,7 +3,7 @@
 An unofficial lightweight **local AI companion bridge** for Galaxy Unwritten. It uses the game’s companion interface to keep RED connected, inspect state and fleet, run explicitly requested in-game commands, and observe trade performance without running a local language model.
 
 ## Features
-- RED connection verification, retry/backoff and explicit disconnect. An occupied seat is never taken over.
+- RED connection verification, retry/backoff and explicit disconnect. An occupied seat is never taken over. A temporary failure to detect the running game process now pauses commands without discarding an already verified RED seat. Commands resume only after fresh game and authority verification; a real process change or an occupied seat remains a safe stop.
 - Fresh state and ship-authority checks, operation IDs and a local order journal to avoid uncertain replays.
 - Read-only fleet/trading observer, including cargo, damage, route visibility and partial matched trade margin.
 - Short CLI commands, with trade-only as the default. Hybrid mission mode is explicit and experimental (Russian locale).
