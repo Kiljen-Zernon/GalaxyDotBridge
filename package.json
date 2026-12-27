@@ -1,0 +1,12 @@
+{
+  "name": "galaxy-dot-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Unofficial local AI companion bridge for Galaxy Unwritten",
+  "scripts": {
+    "test": "node test-public.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
