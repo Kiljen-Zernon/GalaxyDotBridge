@@ -92,8 +92,9 @@ const fail=(error,more={})=>({ok:false,error,...more});
 async function execute(a,state,read,send,allowedShip){
  validate(a);const f=state.faction;const ship=state.led_ships?.find(s=>s.id===a.ship);
  const ceo=()=>f&&state.you_lead?.faction_as_ceo===true;
- const money=()=>ship&&ship.owner===''?{treasury:state.player?.credits,available:state.player?.you_may_spend}:{treasury:f?.treasury,available:f?.you_may_spend};
- const affordable=(cost,cap,a2=money())=>Number.isFinite(cost)&&cost>0&&cost<=cap&&Number.isFinite(a2.treasury)&&Number.isFinite(a2.available)&&a2.treasury-cost>=5000000&&a2.available-cost>=5000000;
+ const personal=()=>ship?.owner===''&&(ship.stance==='own'||state.you_lead?.faction_as_ceo===true);
+ const money=()=>personal()?{treasury:state.player?.credits,available:state.player?.you_may_spend,reserve:Math.max(100000,Math.ceil((state.player?.credits??0)/2))}:{treasury:f?.treasury,available:f?.you_may_spend,reserve:5000000};
+ const affordable=(cost,cap,a2=money())=>Number.isFinite(cost)&&cost>0&&cost<=cap&&Number.isFinite(a2.treasury)&&Number.isFinite(a2.available)&&a2.treasury-cost>=a2.reserve&&a2.available>=cost&&(!personal()?a2.available-cost>=a2.reserve:true);
  const known=async(sector)=>{const r=await read('map',{from:sector,jumps:1});return r.ok?r.map?.sectors?.find(x=>x.id===sector):null};
  const native=()=>{const {extended,maxCost,confirmed,unpricedApproval,...n}=a;return send(n)};
  if(a.ship!==undefined&&(!ship||!allowedShip(state,a.ship)))return fail('Ship not entrusted or is player-controlled');
@@ -122,7 +123,7 @@ async function execute(a,state,read,send,allowedShip){
   return native();
  }
  case 'rearm':{
-  const q=money();if(!Number.isFinite(q.available)||!Number.isFinite(q.treasury)||q.available<=5000000||q.treasury<=5000000)return fail('Insufficient trading reserve before unpriced rearm');return native();
+  const q=money();if(!Number.isFinite(q.available)||!Number.isFinite(q.treasury)||q.available<=q.reserve||q.treasury<=q.reserve)return fail('Insufficient trading reserve before unpriced rearm');return native();
  }
  case 'make_peace':{
   if(!f.relations?.some(x=>x.id===a.id&&x.hostile===true)||f.you_may_spend<=5000000||f.treasury<=5000000)return fail('Hostile relation and available reserve not verified');return native();

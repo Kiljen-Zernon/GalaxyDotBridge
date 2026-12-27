@@ -40,7 +40,8 @@ function adjacent(maps,owned){
 }
 async function execute(a,state,tool,allowedShip){
  const f=state?.faction;
- if(!f||!state.you_lead?.faction_as_ceo)return fail('Current in-game CEO authority not verified');
+ const personalRepair=a.order==='repair'&&state?.you_lead?.faction_as_ceo===false&&state?.you_lead?.whole_company===true;
+ if(!personalRepair&&(!f||!state?.you_lead?.faction_as_ceo))return fail('Current in-game CEO authority not verified');
  const read=(n,args={})=>tool(n,{...args,pilot:'RED'});
  if(a.order==='remove_goal'){
   const g=f.goals?.find(x=>x.id===a.id);if(!g)return fail('Goal not found; no changes made');
@@ -79,7 +80,12 @@ async function execute(a,state,tool,allowedShip){
   if(/repair|ремонт/i.test(ship.order??''))return fail('Already repairing');
   const r=await read('state',{sector:ship.sector});const p=r.state?.places?.find(x=>x.sector?.id===ship.sector);
   if(!r.ok||!Array.isArray(p?.ships)||p.ships.some(x=>x.stance==='hostile')||!p.ships.some(x=>x.id===a.ship))return fail('Safe visible sector not verified; no repair ordered');
-  if(!isInt(f.you_may_spend)||f.you_may_spend<5000000)return fail('Insufficient free treasury reserve');
+  if(personalRepair){
+   if(ship.owner!==''||ship.stance!=='own'||ship.may_command===false||ship.id===state.player_ship?.id)return fail('Personal ship authority not verified');
+   if(!Array.isArray(state.missions)||state.missions.length)return fail('Personal mission state not clear; no repair ordered');
+   if(!ship.cargo||typeof ship.cargo!=='object'||Array.isArray(ship.cargo)||Object.values(ship.cargo).some(q=>!Number.isFinite(q)||q>0))return fail('Finish current cargo delivery before repair');
+   if(!isInt(state.player?.you_may_spend)||state.player.you_may_spend<100000)return fail('Insufficient personal free credits for unpriced repair');
+  }else if(!isInt(f.you_may_spend)||f.you_may_spend<5000000)return fail('Insufficient free treasury reserve');
   return read('order',{order:'repair',ship:a.ship})
  }
  return fail('Unsupported faction action');

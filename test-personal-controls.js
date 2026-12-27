@@ -1,0 +1,26 @@
+'use strict';
+const assert=require('assert/strict'),fac=require('./faction-control'),ext=require('./extended-control');
+(async()=>{
+ const ship={id:11,owner:'',stance:'own',sector:2,hull:100,armor:84,shield:100,cargo:{},order:'auto_trade'};
+ const state={player:{credits:2000000,you_may_spend:1700000},player_ship:{id:99},missions:[],you_lead:{faction_as_ceo:false,whole_company:true},led_ships:[ship]};
+ let sent=0;const send=async a=>{sent++;return{ok:true,a}};
+ const readRepair=async(n,a)=>n==='state'?{ok:true,state:{places:[{sector:{id:2},ships:[{id:11,stance:'own'}]}]}}:send(a);
+ const arg={order:'repair',ship:11,unpricedApproval:true};
+ const run=(s=state,t=readRepair,allow=()=>true)=>fac.execute(arg,s,t,allow);
+ const variant=x=>({...state,led_ships:[{...ship,...x}]});
+ assert((await run()).ok);assert.equal(sent,1);
+ for(const s of [variant({cargo:{ore:1}}),variant({owner:'foreign'}),variant({stance:'hostile'}),variant({may_command:false}),variant({armor:100}),{...state,player_ship:{id:11}},{...state,missions:[{ship:11}]},{...state,player:{you_may_spend:100}},{...state,you_lead:{faction_as_ceo:false,whole_company:false}}])assert.equal((await run(s)).ok,false);
+ assert.equal((await run(state,async()=>({ok:true,state:{places:[{sector:{id:2},ships:[{id:11,stance:'own'},{id:12,stance:'hostile'}]}]}}))).ok,false);
+ assert.equal((await run(state,async()=>({ok:true,state:{places:[]}}))).ok,false);
+ assert.equal((await run(state,readRepair,()=>false)).ok,false);assert.throws(()=>fac.validate({order:'repair',ship:11}));assert.equal(sent,1);
+ const buy=ext.build('buy',['11','4','ore','20','200000']).args;
+ const market=async()=>({ok:true,market:{dangerous_sectors_on_the_way:[],goods:[{ware:'ore',can_buy:100,buy_at:10000}]}});
+ const exec=(a=buy,s=state,r=market,allow=()=>true)=>ext.execute(a,s,r,send,allow);
+ assert((await exec()).ok);assert.equal(sent,2);
+ assert(!(await exec({...buy,maxCost:199999})).ok);assert(!(await exec(buy,{...state,player:{credits:300000,you_may_spend:300000}})).ok);
+ assert(!(await exec(buy,state,async()=>({ok:true,market:{dangerous_sectors_on_the_way:[3],goods:[{ware:'ore',can_buy:100,buy_at:10000}]}}))).ok);
+ assert(!(await exec(buy,state,market,()=>false)).ok);assert(!(await exec(buy,variant({owner:'foreign',stance:'neutral'}))).ok);
+ assert(!(await exec(ext.build('order-ship',['4','MagpieT','1','200000']).args)).ok);
+ const arm=ext.build('rearm',['11','confirm-unpriced']).args;assert((await exec(arm)).ok);assert(!(await exec(arm,{...state,player:{credits:2000000,you_may_spend:500000}})).ok);assert.equal(sent,3);
+ console.log('Personal fleet checks passed (mock transport, no live orders).');
+})().catch(e=>{console.error(e);process.exitCode=1});
