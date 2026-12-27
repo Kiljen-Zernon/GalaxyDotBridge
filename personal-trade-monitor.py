@@ -61,6 +61,48 @@ def status_snapshot(state,prev,now):
     cash=state.get('player',{}).get('credits')
     reserve=math.ceil(cash/2) if isinstance(cash,(int,float)) and cash>=0 else None
     return result,missing,{'credits':cash,'red_spendable':state.get('player',{}).get('you_may_spend'),'proposed_minimum_reserve':reserve,'note':'Planning only; balance changes are not trade profit; no spending.'}
+
+def damage_snapshot(state,previous,now):
+    """Read-only fleet health; no repair requests or assumptions about unknown data."""
+    def percent(v):
+        return v if type(v) in (int,float) and math.isfinite(v) and 0<=v<=100 else None
+    own=state.get('player_ship')
+    own=own if isinstance(own,dict) and isinstance(own.get('id'),int) else None
+    commanded={str(x['id']):x for x in state.get('led_ships',[]) if personal(x) and isinstance(x.get('id'),int)}
+    if own:commanded.pop(str(own['id']),None)
+    observed={**commanded}
+    if own:observed[str(own['id'])]=own
+    points={p.get('sector',{}).get('id'):p for p in state.get('places',[]) if isinstance(p.get('ships'),list)}
+    old=previous.get('ships',{})
+    ships={};events=[]
+    for sid,s in observed.items():
+        hull,armor,shield=(percent(s.get(k)) for k in ('hull','armor','shield'))
+        damaged=any(v is not None and v<100 for v in (hull,armor))
+        known=hull is not None and armor is not None
+        order=(s.get('order') or '').casefold()
+        repairing=order.startswith(('repair','\u0440\u0435\u043c\u043e\u043d\u0442'))
+        p=points.get(s.get('sector'))
+        enemies=sum(x.get('stance')=='hostile' for x in p['ships']) if p else None
+        visible=bool(p and any(x.get('id')==s['id'] for x in p['ships']))
+        cargo=s.get('cargo')
+        empty=isinstance(cargo,dict) and all(type(v) in (int,float) and math.isfinite(v) and v==0 for v in cargo.values())
+        entrusted=sid in commanded and s.get('may_command') is not False and state.get('you_lead',{}).get('whole_company') is True
+        critical=hull is not None and hull<=50
+        ready=bool(damaged and known and not repairing and entrusted and visible and enemies==0 and empty and state.get('missions')==[])
+        status='repairing' if repairing else ('critical_damage' if critical else ('repair_needed' if damaged else ('unknown' if not known else 'healthy')))
+        current=dict(id=s['id'],name=s.get('name'),sector=s.get('sector'),sector_name=s.get('sector_name'),hull=hull,armor=armor,shield=shield,permanent_damage=damaged,status=status,critical_hull=critical,visible_hostiles=enemies,ship_visible=visible,shield_below_full=shield is not None and shield<100,player_controlled=sid not in commanded,repair_candidate=ready)
+        prior=old.get(sid)
+        changes=[]
+        if damaged and not prior:changes.append('damage_observed')
+        elif damaged and prior and (not prior.get('permanent_damage') or any(current[k] is not None and prior.get(k) is not None and current[k]<prior[k] for k in ('hull','armor'))):changes.append('new_or_worsened_damage')
+        if repairing and (not prior or prior.get('status')!='repairing'):changes.append('repair_started')
+        if prior and prior.get('permanent_damage') and known and not damaged:changes.append('repair_verified')
+        if enemies and (not prior or not prior.get('visible_hostiles')):changes.append('hostile_visible')
+        if prior and current['shield_below_full'] and not prior.get('shield_below_full') and not damaged:changes.append('shield_drop')
+        for kind in changes:events.append(dict(id=s['id'],name=s.get('name'),type=kind,at=now,hull=hull,armor=armor,shield=shield))
+        ships[sid]=current
+    return dict(ships=ships,events=events,repair_needed_count=sum(x['permanent_damage'] for x in ships.values()),repair_candidate_count=sum(x['repair_candidate'] for x in ships.values()),read_only=True,orders_sent=0)
+
 def monitor():
     status=read(ROOT/'status.json',{})
     if not status.get('joined') or not status.get('adapter') or time.time()-parse(status['updated'])>45:raise RuntimeError('Bridge disconnected or stale')
@@ -71,6 +113,7 @@ def monitor():
     old=read(hist,{})
     if old.get('game_time',0)>state['time'] or old.get('session')!=key:old={}
     now=utc();ships,missing,funds=status_snapshot(state,old,now)
+    damage=damage_snapshot(state,old.get('fleet_damage',{}),now)
     fin=old.get('finance',{});error=None;summary={}
     try:
         fin=metrics['sample'](ledger_module(),c,fin,ships)
@@ -84,12 +127,13 @@ def monitor():
         ships[k]['alias']=aliases.get(k)
         ships[k].update(metrics['advise']({**v,**ships[k]},metrics['risk'](state,v),summary.get('per_ship',{}).get(k,{})))
     if metrics['scope'](ROOT)[0]['key']!=key:raise RuntimeError('Campaign changed')
-    atomic(hist,dict(session=key,game_time=state['time'],ships=ships,missing=missing,finance=fin))
+    atomic(hist,dict(session=key,game_time=state['time'],ships=ships,missing=missing,finance=fin,fleet_damage=damage))
     losses=read(ROOT/'personal-trade-confirmed-losses.json',[])
     confirmed=[x for x in losses if x.get('session')==key or c['known'] and x.get('campaign_id')==c['native']]
     archived=[x for x in losses if x not in confirmed]
     result=dict(ok=True,updated=now,session=key,campaign_id=c.get('native'),game_time=state['time'],read_only=True,orders_sent=0,
         pid=os.getpid(),funds=funds,ships=list(ships.values()),missing=list(missing.values()),trade_finance=summary,
+        fleet_damage=damage,
         confirmed_losses=confirmed,unassigned_historical_losses=archived,loss_note='Missing is not destroyed. No inferred replacement costs.')
     atomic(HEALTH,result);return result
 def selftest():
@@ -98,6 +142,23 @@ def selftest():
     state['time']=850; a2,b2,c2=status_snapshot(state,{'ships':a},'test');assert 'unchanged_5_game_minutes_not_proven_idle' in a2['1']['risk']
     state['led_ships']=[];a3,b3,c3=status_snapshot(state,{'ships':a2},'test');assert b3['1']['status']=='missing_not_confirmed_destroyed'
     state['led_ships']=[{'id':1,'stance':'own','owner':'','order':'Autotrade','hull':45,'sector':8}];a4,b4,c4=status_snapshot(state,{'ships':a3,'missing':b3},'test');assert not b4;assert a4['1']['visible_hostiles'] is None;assert 'critical_hull' in a4['1']['risk']
+
+    # Fleet-health tests are independent of trade order and do not call the game.
+    s={'id':11,'stance':'own','owner':'','sector':7,'hull':100,'armor':84,'shield':100,'cargo':{},'order':'Autotrade'}
+    player={'id':12,'sector':7,'armor':98,'hull':100,'shield':100,'cargo':{}}
+    health={'led_ships':[s,dict(s,id=13,owner='other')],'player_ship':player,'you_lead':{'whole_company':True},'missions':[],'places':[{'sector':{'id':7},'ships':[{'id':11,'stance':'own'},{'id':12,'stance':'own'}]}]}
+    first=damage_snapshot(health,{},'now');assert first['ships']['11']['repair_candidate'];assert first['ships']['12']['player_controlled'] and not first['ships']['12']['repair_candidate'];assert '13' not in first['ships']
+    same=damage_snapshot(health,first,'now');assert same['events']==[]
+    s['armor']=80;worse=damage_snapshot(health,same,'now');assert any(e['type']=='new_or_worsened_damage' for e in worse['events'])
+    s['cargo']={'ore':3};assert not damage_snapshot(health,worse,'now')['ships']['11']['repair_candidate'];s['cargo']={}
+    s['order']='Repair';repair=damage_snapshot(health,worse,'now');assert repair['ships']['11']['status']=='repairing' and not repair['ships']['11']['repair_candidate']
+    s['armor']=100;s['order']='Autotrade';fixed=damage_snapshot(health,repair,'now');assert any(e['type']=='repair_verified' and e['id']==11 for e in fixed['events'])
+    s['shield']=65;shield=damage_snapshot(health,fixed,'now');assert shield['ships']['11']['shield_below_full'] and not shield['ships']['11']['permanent_damage']
+    s['hull']=40;critical=damage_snapshot(health,shield,'now');assert critical['ships']['11']['critical_hull']
+    health['places']=[];assert not damage_snapshot(health,critical,'now')['ships']['11']['repair_candidate']
+    health['places']=[{'sector':{'id':7},'ships':[{'id':11,'stance':'own'},{'stance':'hostile'}]}];assert not damage_snapshot(health,critical,'now')['ships']['11']['repair_candidate']
+    s['hull']=None;s['armor']=None;unknown=damage_snapshot(health,critical,'now');assert unknown['ships']['11']['status']=='unknown'
+    print('Fleet damage, repair status, visibility, cargo, player exclusion and event deduplication checks passed.')
     ledger_module().margin_test();print('8 personal monitor checks passed')
 def watch():
     import msvcrt

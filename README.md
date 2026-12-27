@@ -56,3 +56,7 @@ If you find it useful, a ⭐ on GitHub would be appreciated.
 With verified whole-company RED authority, personal ship repair is available via `node commands.js repair-ship SHIP confirm-unpriced`. Finish any cargo delivery first. The bridge verifies ownership, visible safe sector, absence of active missions and at least 100,000 Cr available; the game calculates the final repair price, so explicit approval is required. Check the restored hull and armor before resuming `trade SHIP`.
 
 Personal commodity purchases use the player’s budget, an explicit price cap, verified stock and route, and retain half the balance or at least 100,000 Cr. Unpriced rearm requires explicit approval and sufficient available funds. Faction spending retains its separate 5,000,000 Cr reserve. CEO goals, faction decisions, construction and territory management remain faction-only; the native companion capabilities are the authority on what is supported.
+
+### Fleet damage monitoring
+
+Every 90 seconds the read-only observer includes a `fleet_damage` section in `personal-trade-health.json` with hull, armor, shield, visible threats, damage changes and repair status for observed personal vessels (including the player ship as read-only). Repeated unchanged observations do not create new events. Shields below full are not automatically treated as permanent damage; out-of-sight or missing data remain unknown. Repair candidates require verified authority, empty cargo, no active missions and a visible safe sector. Monitoring never orders or pays for repairs automatically.
