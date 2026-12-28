@@ -1,0 +1,22 @@
+{
+  "enabled": false,
+  "classes": {},
+  "miningScoutHomes": {},
+  "policy": {
+    "combatTraderMinTurrets": 5,
+    "missionDifficulties": [
+      "easy",
+      "medium"
+    ],
+    "scoutTraderThreshold": 10,
+    "scoutNearbyShips": 2,
+    "scoutMaxJumps": 3,
+    "corvetteIdleMinutes": 10,
+    "safetyBeforeCreditsPerHour": true,
+    "personalLoss": "report-only",
+    "factionLoss": "replacement-with-native-authority-and-budget",
+    "price": "standard-equipped-ship",
+    "gas": "stop-in-cloud-fill-sell-safe-best-credits-per-hour",
+    "mining": "economic-by-default; designated local mining scouts"
+  }
+}

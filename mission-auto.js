@@ -7,6 +7,7 @@ const SEALED='\u0414\u043e\u0441\u0442\u0430\u0432\u043a\u0430', SEALED_PREFIX='
 const integer=x=>Number.isSafeInteger(x)&&x>=0;
 const clean=v=>String(v||'').replace(/[\s\u00a0\u202f]/g,'');
 const norm=v=>String(v||'').trim().toLowerCase();
+const allowedDifficulty=o=>['легко','средне','средний','средняя','easy','medium'].includes(norm(o?.difficulty));
 function offerInfo(o){if(o?.kind!==SUPPLY||!o.can_take_now||!o.ship_can_fly_it)return null;const a=o.title?.split(NEED);const n=o.briefing?.match(/\u0414\u043e\u0441\u0442\u0430\u0432\u044c\u0442\u0435\s+([\d\s\u00a0\u202f]+)\s*\u0435\u0434\./u);if(a?.length!==2||!n)return null;const amount=Number(clean(n[1]));return integer(amount)&&amount>0?{dest:a[0],wareName:a[1],amount}:null;}
 function sealedInfo(o){
  if(o?.kind!==SEALED||!o.can_take_now||!o.ship_can_fly_it||!String(o.title).startsWith(SEALED_PREFIX))return null;
@@ -26,13 +27,27 @@ function own(s,st){return !!s&&s.owner===''&&s.stance==='own'&&s.id!==st.player_
 function cargoEmpty(s){return !!s.cargo&&Object.values(s.cargo).every(v=>v===0);}
 function idleTrade(s,st,allowDedicated=false){return own(s,st)&&(allowDedicated||s.id!==DEDICATED)&&s.order===TRADE&&integer(s.docked_at)&&Number(s.hull)>50&&cargoEmpty(s)&&!s.under_way&&!s.waiting_orders?.length&&Number(s.cargo_free_m3)>0;}
 function dedicatedReady(s,st){return own(s,st)&&integer(s.docked_at)&&Number(s.hull)>50&&cargoEmpty(s)&&!s.under_way&&!s.waiting_orders?.length&&Number(s.cargo_free_m3)>0;}
-function missionReady(s,st,mode){return mode==='hybrid'?idleTrade(s,st,true):mode==='mission-only'?dedicatedReady(s,st):false;}
-function safe(p,st){const r=st.faction?.relations?.find(f=>f.name===p?.sector?.owner);return !!p&&Array.isArray(p.ships)&&!p.ships.some(s=>s.stance==='hostile')&&!!p.sector?.owner&&(p.sector.owner===st.faction?.name||!!r&&r.hostile===false);}
+// This class is a verified combat trader in the current catalog. Unknown classes keep the old empty-hold rule.
+function priorityCargo(s){return require('./fleet-doctrine').role(s,require('./fleet-doctrine').readConfig(__dirname))==='combatTrader'&&!!s.cargo&&Object.entries(s.cargo).every(([w,n])=>Number.isFinite(n)&&n>=0&&(!n||!/^sealed(?:_|$)/i.test(w)))&&Number.isFinite(s.cargo_free_m3)&&s.cargo_free_m3>0;}
+function priorityReady(s,st){return own(s,st)&&priorityCargo(s)&&s.order===TRADE&&s.hull===100&&s.armor>=90&&!s.under_way&&!s.waiting_orders?.length;}
+function missionReady(s,st,mode){return mode==='hybrid'?(idleTrade(s,st,true)||priorityReady(s,st)):mode==='mission-only'?dedicatedReady(s,st):false;}
+// Personal-company state has no faction.relations. Accept only explicit native neutral/allied/own evidence from an observed owner station.
+const friendlyStance=s=>['neutral','ally','allied','friendly','own'].includes(s);
+function safe(p,st){
+ if(!p||!Array.isArray(p.ships)||p.ships.some(s=>s.stance==='hostile')||!p.sector?.owner)return false;
+ if(st.faction){const r=st.faction.relations?.find(f=>f.name===p.sector.owner);return p.sector.owner===st.faction.name||r?.hostile===false;}
+ const owners=(p.stations??[]).filter(t=>t.owner===p.sector.owner);
+ return st.you_lead?.whole_company===true&&owners.length>0&&owners.every(t=>friendlyStance(t.stance));
+}
+function giverSafe(p,st,board,offer){
+ if(st.faction)return st.faction.relations?.some(v=>v.name===offer.giver&&v.hostile===false)===true;
+ return safe(p,st)&&!!p.stations?.some(t=>t.id===board.station&&t.owner===offer.giver&&friendlyStance(t.stance));
+}
 function canBuy(r,ware,amount,st){const m=r?.market,g=m?.goods?.find(g=>g.ware===ware);const cost=g?.buy_at*amount;return r?.ok&&!m.why_not&&!m.dangerous_sectors_on_the_way?.length&&Number(g?.can_buy)>=amount&&Number(g?.stock)>=amount&&Number.isFinite(cost)&&cost>0&&Number(st.player?.credits)-cost>=RESERVE&&Number(st.player?.you_may_spend)-cost>=RESERVE?{station:m.station,cost,cap:Math.ceil(cost)}:null;}
 function verifiedRoute(map,from,to,st){
  const sectors=new Map((map?.map?.sectors??[]).map(s=>[s.id,s]));
- const allowed=s=>!!s&&s.stance!=='hostile'&&!!s.owner&&(s.owner===st.faction?.name||st.faction?.relations?.some(f=>f.name===s.owner&&f.hostile===false));
- if(!sectors.has(from)||!allowed(sectors.get(to)))return null;
+ const allowed=s=>!!s&&s.stance!=='hostile'&&!!s.owner&&(st.faction?(s.owner===st.faction.name||st.faction.relations?.some(f=>f.name===s.owner&&f.hostile===false)):st.you_lead?.whole_company===true&&friendlyStance(s.stance));
+ if(!sectors.has(from)||!allowed(sectors.get(to))||(!st.faction&&!allowed(sectors.get(from))))return null;
  const q=[[from]],seen=new Set([from]);while(q.length){const p=q.shift(),id=p.at(-1);if(id===to)return p;for(const v of sectors.get(id)?.gates_to??[]){if(seen.has(v)||!allowed(sectors.get(v)))continue;seen.add(v);q.push([...p,v]);}}
  return null;
 }
@@ -48,7 +63,7 @@ function missionTargets(m,p){
 }
 function isCombatMission(m){return m?.kind===SUPPLY&&/^\u0423\u043d\u0438\u0447\u0442\u043e\u0436\u0438\u0442\u044c(?:\s|$)/iu.test(String(m.objective||''))&&Number(m.seconds_left)>0&&integer(m.where?.sector);}
 function estimateLocal(data,ship){const a=(data.deliverySamples?.[ship.class]||[]).filter(v=>Number.isFinite(v)&&v>0).sort((a,b)=>a-b);return a.length>=2?Math.max(60,Math.ceil(a[Math.floor((a.length-1)*.75)]+60)):240;}
-function rankOffers(offers,ships,st,data){return offers.map(o=>{const s=ships.find(v=>v.id===o.take_with_ship),estimate=s?estimateLocal(data,s):Infinity,limit=Number(o.time_limit),slack=Number.isFinite(limit)?limit-estimate:Infinity;return{o,s,estimate,slack}}).filter(v=>v.s&&v.slack>=0).sort((a,b)=>Number(b.s.docked_at===b.o.board)-Number(a.s.docked_at===a.o.board)||a.estimate-b.estimate||Number(a.o.offer_ends_in||Infinity)-Number(b.o.offer_ends_in||Infinity)).map(v=>v.o);}
+function rankOffers(offers,ships,st,data){return offers.map(o=>{const s=ships.find(v=>v.id===(o.selected_ship??o.take_with_ship)),estimate=s?estimateLocal(data,s):Infinity,limit=Number(o.time_limit),slack=Number.isFinite(limit)?limit-estimate:Infinity;return{o,s,estimate,slack}}).filter(v=>v.s&&v.slack>=0).sort((a,b)=>Number(b.s.docked_at===b.o.board)-Number(a.s.docked_at===a.o.board)||a.estimate-b.estimate||Number(a.o.offer_ends_in||Infinity)-Number(b.o.offer_ends_in||Infinity)).map(v=>v.o);}
 function recordSample(data,key,cls,value){if(!Number.isFinite(value)||value<10||value>3600)return;data[key]??={};const a=data[key][cls]??=[];a.push(Math.round(value));data[key][cls]=a.slice(-20);}
 function jumpEstimate(data,cls){const a=(data.jumpSamples?.[cls]||[]).slice().sort((a,b)=>a-b);return a.length>=2?{seconds:a[Math.floor((a.length-1)*.75)],samples:a.length,estimated:true}:{seconds:180,samples:a.length,estimated:true};}
 function setup(base,healthBase=base){
@@ -95,11 +110,11 @@ function setup(base,healthBase=base){
   if(String(s.doing).startsWith('\u041a\u0443\u0440\u0441:'))return 'in_transit';
   return 'other';
  }
- function status(error){const h={ok:!error,enabled:data.enabled&&!fs.existsSync(path.join(healthBase,'mission-auto-paused.flag')),updated:new Date().toISOString(),managed:Object.values(data.managed),recent:data.history.slice(-12),observed:Object.values(data.observed),construction:data.construction??[],reputation:{active:Object.values(data.repActive??{}),recent:(data.repHistory??[]).slice(-20)},tradeModes:policy.snapshot(),dedicatedSearch:data.dedicatedSearch??null,idleReasons:Object.values(data.observed).map(x=>({id:x.id,reason:x.reason,since:x.changedAt})),support:data.support??null,supportJobs:Object.values(data.supportJobs??{}),timing:{jumpSamples:data.jumpSamples??{},deliverySamples:data.deliverySamples??{}},error:error||null};atomic(health,h);}
+ function status(error){const h={ok:!error,enabled:data.enabled&&!fs.existsSync(path.join(healthBase,'mission-auto-paused.flag')),updated:new Date().toISOString(),managed:Object.values(data.managed),recent:data.history.slice(-12),observed:Object.values(data.observed),construction:data.construction??[],reputation:{active:Object.values(data.repActive??{}),recent:(data.repHistory??[]).slice(-20)},tradeModes:policy.snapshot(),hybridBoardSearch:data.hybridBoardSearch??null,dedicatedSearch:data.dedicatedSearch??null,idleReasons:Object.values(data.observed).map(x=>({id:x.id,reason:x.reason,since:x.changedAt})),support:data.support??null,supportJobs:Object.values(data.supportJobs??{}),timing:{jumpSamples:data.jumpSamples??{},deliverySamples:data.deliverySamples??{}},error:error||null};atomic(health,h);}
  async function native(read,n,a={}){return read(n,{...a,pilot:'RED'});}
  async function wareId(read,label){if(!wares){const r=await native(read,'options',{about:'wares'});if(!r.ok)return null;wares=new Map((r.options?.wares_a_factory_can_make||[]).map(w=>[norm(w.name),w.ware]));}return wares.get(norm(label));}
  async function sealedPlan(read,st,p,ship,info){
-  if(!safe(p,st)||ship.cargo_free_m3<info.volume)return null;
+  if(!safe(p,st)||!Number.isFinite(ship.cargo_free_m3)||ship.cargo_free_m3<info.volume)return null;
   const here=(p.stations??[]).filter(t=>norm(t.name)===norm(info.dest)&&t.stance!=='hostile');
   if(here.length===1)return {route:[ship.sector],target:here[0].id};
   if(here.length>1)return null;
@@ -231,7 +246,9 @@ function setup(base,healthBase=base){
    if(!x){
     if(active.some(z=>z.ship===rec.ship)){rec.blocked='Other mission assigned';continue;}
     rec.missing=(rec.missing||0)+1;if(rec.missing<2||s.under_way||s.waiting_orders?.length)continue;
-    if(rec.sealed&&!cargoEmpty(s)){rec.blocked='Sealed mission ended with cargo aboard; do not sell or open';continue;}
+    if(rec.sealed&&!cargoEmpty(s)){
+     rec.blocked=rec.preMissionCargo&&priorityCargo(s)?'Mission no longer active; ordinary cargo remains, verify completion and arrange profitable sale before resuming trade':'Sealed mission ended with cargo aboard; do not sell or open';continue;
+    }
     if(rec.dedicated){log(rec.ship,rec.id,'mission no longer active','Dedicated ship retained; check game log for outcome');delete data.managed[rec.id];save();continue;}
     if(rec.intent||!matching(s,rec)){rec.blocked='Manual override or uncertain action; no automatic return';continue;}
     if(s.order===TRADE){log(rec.ship,rec.id,'already trading','Mission no longer active; result not inferred');delete data.managed[rec.id];save();continue;}
@@ -297,18 +314,36 @@ function setup(base,healthBase=base){
     const r=await act(rec,'advance_stage',perform,'fly_mission',{ship:s.id,id:x.id});if(r){rec.sent=true;rec.expected=r.ship?.order||rec.expected;}save();status();return;
    }
   }
+  // The board's take_with_ship is the discoverer. The native take_mission order still validates the actual ship.
+  const authorizedReady=s=>!!s&&approved?.(s.id)&&!!require('./ship-authority').personal(st,s.id)&&mode(s.id)==='hybrid'&&s.hull===100&&s.armor>=90&&(cargoEmpty(s)||priorityCargo(s))&&!s.under_way&&!s.waiting_orders?.length&&!active.some(v=>v.ship===s.id)&&!Object.values(data.managed).some(v=>v.ship===s.id);
+  let search=data.hybridBoardSearch;
+  const arrived=s=>!!search&&search.ship===s?.id&&!search.intent&&s.sector===search.sector&&s.docked_at===search.station&&authorizedReady(s)&&(s.order===search.expected||s.order===TRADE||s.order==='Нет приказов');
+  const ready=s=>search?.ship===s?.id?arrived(s):missionReady(s,st,mode(s?.id));
+  if(search&&active.some(m=>m.ship===search.ship)){delete data.hybridBoardSearch;search=null;save();}
+  const visibleOffers=(m.offers||[]).filter(o=>allowedDifficulty(o)&&missionInfo(o)&&!data.managed[o.id]&&!data.seen[o.id]&&Number(o.offer_ends_in)>120);
   if(m.slots_free>0){
-   const offers=rankOffers((m.offers||[]).filter(o=>(!approved||(approved(o.take_with_ship)&&require('./ship-authority').personal(st,o.take_with_ship)))&&missionInfo(o)&&!data.managed[o.id]&&!data.seen[o.id]&&Number(o.offer_ends_in)>120&&missionReady(ships.find(s=>s.id===o.take_with_ship),st,mode(o.take_with_ship))&&!active.some(v=>v.ship===o.take_with_ship)),ships,st,data);
+   const expanded=[];
+   for(const o of visibleOffers){
+    const board=m.boards?.find(v=>v.station===o.board);
+    if(!board)continue;
+    const native=ships.find(v=>v.id===o.take_with_ship);
+    if(ready(native)&&(!approved||authorizedReady(native))&&!active.some(v=>v.ship===native.id))expanded.push(o);
+    // Only sealed jobs have a verifiable volume and require no purchases; don't invent a feasibility flag for another ship.
+    const info=sealedInfo(o);
+    if(approved&&info)for(const ship of ships.filter(v=>v.id!==o.take_with_ship&&authorizedReady(v)&&ready(v)&&v.sector===board.sector&&v.cargo_free_m3>=info.volume))expanded.push({...o,selected_ship:ship.id});
+   }
+   const offers=rankOffers(expanded,ships,st,data);
    if(offers.length){
-    const o=offers[candidateCursor++%offers.length],info=missionInfo(o),s=ships.find(s=>s.id===o.take_with_ship),board=m.boards?.find(v=>v.station===o.board);
-    if(missionReady(s,st,mode(s.id))&&board?.sector===s.sector&&!active.some(v=>v.ship===s.id)&&st.faction?.relations?.some(v=>v.name===o.giver&&!v.hostile)){
+    const o=offers[candidateCursor++%offers.length],info=missionInfo(o),s=ships.find(s=>s.id===(o.selected_ship??o.take_with_ship)),board=m.boards?.find(v=>v.station===o.board);
+    if(ready(s)&&board?.sector===s.sector&&!active.some(v=>v.ship===s.id)){
      const rr=await native(read,'state',{sector:s.sector}),p=rr.state?.places?.find(p=>p.sector?.id===s.sector);
+     if(!rr.ok||!giverSafe(p,st,board,o)){status();return;}
      if(info.sealed){
       const plan=await sealedPlan(read,st,p,s,info),eta=plan?estimateLocal(data,s)+(plan.route.length-1)*jumpEstimate(data,s.class).seconds:null;
       if(plan&&Number(o.time_limit)>=eta){
-       const rec={id:o.id,ship:s.id,sealed:true,dedicated:mode(s.id)==='mission-only',expected:s.order,started:now,plannedRoute:plan.route};data.managed[o.id]=rec;data.seen[o.id]=now;save();
+       const rec={id:o.id,ship:s.id,sealed:true,dedicated:mode(s.id)==='mission-only',expected:s.order,started:now,plannedRoute:plan.route,...(!cargoEmpty(s)&&priorityCargo(s)?{preMissionCargo:{...s.cargo}}:{})};data.managed[o.id]=rec;data.seen[o.id]=now;save();
        const a=await act(rec,'accept_sealed',perform,'take_mission',{ship:s.id,id:o.id});
-       if(a){rec.expected=a.ship?.order||s.order;const x=a.mission,w=x?.where;if(x&&safeSealedStage(x)&&w?.sector===s.sector&&p.stations?.some(t=>t.id===w.station&&t.stance!=='hostile')){
+       if(a){if(search?.ship===s.id){delete data.hybridBoardSearch;search=null;}rec.expected=a.ship?.order||s.order;const x=a.mission,w=x?.where;if(x&&safeSealedStage(x)&&w?.sector===s.sector&&p.stations?.some(t=>t.id===w.station&&t.stance!=='hostile')){
         rec.stage=JSON.stringify([x.objective,w]);const v=await act(rec,'sealed_dock',perform,'dock',{ship:s.id,station:w.station,after:true});if(v){rec.sent=true;rec.actionAt=now;rec.expected=v.ship?.order||rec.expected;}
        }}else if(!rec.intent)delete data.managed[o.id];save();status();return;
       }
@@ -327,6 +362,65 @@ function setup(base,healthBase=base){
      }
      }
     }
+   }
+  }
+  // Scout boards come from the whole fleet. Dispatch only an empty, granted hybrid on the shortest verified route (max five jumps).
+  const stationary=s=>authorizedReady(s)&&!String(s.doing).startsWith('\u041a\u0443\u0440\u0441:');
+  const matchesSearch=(s,r)=>s.order===r.expected||s.order==='\u041d\u0435\u0442 \u043f\u0440\u0438\u043a\u0430\u0437\u043e\u0432';
+  async function checkBoardRoute(route,board,o){
+   let last;
+   for(const id of route){
+    const r=await native(read,'state',{sector:id}),p=r.state?.places?.find(v=>v.sector?.id===id);
+    if(!r.ok||!safe(p,st)||(id===board.sector&&!giverSafe(p,st,board,o)))return null;
+    last=r.state;
+   }
+   return last;
+  }
+  async function scoutStep(rec,s,route){
+   const next=route[1],last=next===rec.sector;
+   const ack=await act(rec,'scout_board',perform,last?'dock':'fly_to',last?{ship:s.id,station:rec.station}:{ship:s.id,sector:next});
+   if(ack){rec.expected=ack.ship?.order||s.order;rec.next=next;rec.route=route;}
+   else if(!rec.intent&&!rec.next)delete data.hybridBoardSearch;
+   save();status();
+  }
+  if(approved&&search){
+   const s=ships.find(v=>v.id===search.ship);
+   if(search.intent||!s){status();return;}
+   if(arrived(s)){
+    const r=await act(search,'return_trade_no_eligible_offer',perform,'auto_trade',{ship:s.id});
+    if(r){delete data.hybridBoardSearch;save();}status();return;
+   }
+   if(!stationary(s)||!matchesSearch(s,search)||s.sector!==search.next){status();return;}
+   const offer=visibleOffers.find(o=>o.id===search.id&&o.board===search.station),board=m.boards?.find(v=>v.station===search.station);
+   const remaining=search.route?.slice(search.route.indexOf(s.sector))??[];
+   const map=await native(read,'map',{from:s.sector,jumps:Math.max(1,remaining.length-1)}),route=board&&verifiedRoute(map,s.sector,board.sector,st);
+   const info=sealedInfo(offer),eta=route?(route.length-1)*jumpEstimate(data,s.class).seconds+420:Infinity;
+   if(offer&&board&&info&&s.cargo_free_m3>=info.volume&&route&&route.length>1&&route.length<=remaining.length&&Number(offer.offer_ends_in)>eta&&await checkBoardRoute(route,board,offer)){
+    await scoutStep(search,s,route);return;
+   }
+   // No mission has been accepted yet. Resume normal trade rather than chase a vanished/unverified offer.
+   const r=await act(search,'return_trade_no_eligible_offer',perform,'auto_trade',{ship:s.id});
+   if(r){delete data.hybridBoardSearch;save();}status();return;
+  }
+  if(approved&&m.slots_free>0&&!search){
+   const candidates=[];
+   for(const ship of ships.filter(s=>authorizedReady(s)&&missionReady(s,st,'hybrid'))){
+    const map=await native(read,'map',{from:ship.sector,jumps:5});
+    if(!map.ok)continue;
+    for(const o of visibleOffers){
+     const info=sealedInfo(o),board=m.boards?.find(v=>v.station===o.board);
+     if(!info||!board||board.sector===ship.sector||ship.cargo_free_m3<info.volume)continue;
+     const route=verifiedRoute(map,ship.sector,board.sector,st);
+     if(!route||route.length<2||route.length>6||Number(o.offer_ends_in)<(route.length-1)*jumpEstimate(data,ship.class).seconds+420)continue;
+     candidates.push({ship,o,board,route});
+    }
+   }
+   candidates.sort((a,b)=>a.route.length-b.route.length||Number(a.o.offer_ends_in)-Number(b.o.offer_ends_in)||a.ship.id-b.ship.id);
+   for(const next of candidates){
+    const fresh=await checkBoardRoute(next.route,next.board,next.o),ship=next.ship,current=fresh?.led_ships?.find(v=>v.id===ship.id);
+    if(!authorizedReady(current)||!missionReady(current,st,'hybrid')||current.sector!==ship.sector)continue;
+    const rec={ship:ship.id,id:next.o.id,station:next.board.station,sector:next.board.sector,expected:current.order,started:now,route:next.route};data.hybridBoardSearch=rec;save();
+    await scoutStep(rec,current,next.route);return;
    }
   }
   // The designated supply ship explores one verified visible friendly outpost at a time.
@@ -361,7 +455,7 @@ function setup(base,healthBase=base){
   for(const id of Object.keys(data.seen))if(now-data.seen[id]>86400000)delete data.seen[id];
   save();status();
  }
- return{tick,status,interval:()=>Object.keys(data.managed).length||Object.keys(data.repActive??{}).length||Object.values(data.supportJobs??{}).some(j=>!j.finished&&j.blockedPlayerSector===undefined&&!String(j.status).includes('ship absent'))?30000:75000};
+ return{tick,status,interval:()=>data.hybridBoardSearch||Object.keys(data.managed).length||Object.keys(data.repActive??{}).length||Object.values(data.supportJobs??{}).some(j=>!j.finished&&j.blockedPlayerSector===undefined&&!String(j.status).includes('ship absent'))?30000:75000};
 }
 function selftest(){
  const st={player_ship:{id:1},player:{credits:10000000,you_may_spend:9000000},faction:{name:'Own',relations:[{name:'MER',hostile:false}]}};
@@ -369,12 +463,15 @@ function selftest(){
  assert.deepEqual(verifiedRoute(routes,1,4,st),[1,3,4]);assert.equal(verifiedRoute(routes,1,2,st),null);
 
  const s={id:2,owner:'',stance:'own',order:TRADE,hull:100,cargo:{},docked_at:3,cargo_free_m3:620};
- assert(idleTrade(s,st));assert(!idleTrade({...s,cargo:{ore:1}},st));assert(!idleTrade({...s,under_way:'pickup'},st));assert(!missionReady({...s,id:1234},st,'only'));assert(!idleTrade({...s,id:1},st));assert(!idleTrade({...s,owner:'Other'},st));assert(!idleTrade({...s,waiting_orders:['dock']},st));
+ assert(idleTrade(s,st));assert(!idleTrade({...s,cargo:{ore:1}},st));assert(!idleTrade({...s,under_way:'pickup'},st));assert(!missionReady({...s,id:8800},st,'only'));assert(!idleTrade({...s,id:1},st));assert(!idleTrade({...s,owner:'Other'},st));assert(!idleTrade({...s,waiting_orders:['dock']},st));
  assert(safe({sector:{owner:'MER'},ships:[]},st));assert(!safe({sector:{owner:'MER'},ships:[{stance:'hostile'}]},st));assert(!safe({sector:{owner:'MER'},ships:'out of sight'},st));
+ const personal={you_lead:{whole_company:true}};const place={sector:{id:1,owner:'MER'},ships:[],stations:[{id:5,owner:'MER',stance:'neutral'}]};
+ assert(safe(place,personal));assert(!safe({...place,stations:[]},personal));assert(!safe({...place,ships:undefined},personal));assert(!safe({...place,ships:[{stance:'hostile'}]},personal));assert(!safe({...place,stations:[{id:5,owner:'MER',stance:'hostile'}]},personal));assert(!safe(place,{}));assert(giverSafe(place,personal,{station:5},{giver:'MER'}));assert(!giverSafe(place,personal,{station:5},{giver:'OTHER'}));
+ const personalMap={map:{sectors:[{id:1,owner:'MER',stance:'neutral',gates_to:[2,3]},{id:2,owner:'Enemy',stance:'hostile',gates_to:[4]},{id:3,owner:'MER',stance:'neutral',gates_to:[4]},{id:4,owner:'MER',stance:'ally',gates_to:[]}]}};assert.deepEqual(verifiedRoute(personalMap,1,4,personal),[1,3,4]);assert.equal(verifiedRoute(personalMap,1,2,personal),null);personalMap.map.sectors[2].stance=undefined;assert.equal(verifiedRoute(personalMap,1,4,personal),null);
  const a={ok:true,market:{station:216,goods:[{ware:'colony_supplies',buy_at:11.67,stock:1000,can_buy:900}]}};
  assert.equal(canBuy(a,'colony_supplies',448,st).cap,5229);assert(!canBuy(a,'colony_supplies',1000,st));assert(!canBuy(a,'colony_supplies',448,{...st,player:{credits:5000000,you_may_spend:5000000}}));assert(!canBuy({...a,market:{...a.market,dangerous_sectors_on_the_way:[5]}},'colony_supplies',448,st));
  const o={kind:SUPPLY,can_take_now:true,ship_can_fly_it:true,title:'Sylotov'+NEED+'Supplies',briefing:'\u0414\u043e\u0441\u0442\u0430\u0432\u044c\u0442\u0435 1\u00a0133 \u0435\u0434.'};assert.equal(offerInfo(o).amount,1133);assert(!offerInfo({...o,kind:'Combat'}));assert(!offerInfo({...o,ship_can_fly_it:false}));assert.equal(objective({objective:'\u0414\u043e\u0441\u0442\u0430\u0432\u0438\u0442\u044c 0/448 (Supplies)'}).remaining,448);
- assert(!safeStage({objective:'\u0423\u043d\u0438\u0447\u0442\u043e\u0436\u0438\u0442\u044c \u043d\u0430\u043b\u0451\u0442\u0447\u0438\u043a\u043e\u0432'}));assert(safeStage({objective:'\u041f\u0440\u043e\u0441\u043a\u0430\u043d\u0438\u0440\u043e\u0432\u0430\u0442\u044c \u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440'}));assert(safeStage({objective:'\u0414\u043e\u0441\u0442\u0430\u0432\u0438\u0442\u044c 0/448 (Supplies)'}));assert(!safeStage({objective:'Unclear command'}));const mm={kind:SUPPLY,objective:'\u0423\u043d\u0438\u0447\u0442\u043e\u0436\u0438\u0442\u044c 0/2 (0/2)',seconds_left:600,where:{kind:'point',sector:93,x:1,y:2,z:0}};assert(isCombatMission(mm));assert.deepEqual(missionTargets(mm,{sector:{id:93},ships:[{id:3,stance:'hostile',x:1,y:2,z:0},{id:4,stance:'hostile',x:1,y:3,z:0},{id:5,stance:'neutral',x:1,y:2,z:0},{id:6,stance:'hostile',x:100,y:100,z:0}]}).map(x=>x.id),[3,4]);assert.equal(missionTargets(mm,{sector:{id:93},ships:[{id:3,stance:'hostile',x:1,y:2,z:0}]}).length,0);assert(safeStage({objective:'\u041f\u0440\u0438\u0441\u0442\u044b\u043a\u0443\u0439\u0442\u0435\u0441\u044c \u043a \u0441\u0442\u0430\u043d\u0446\u0438\u0438'}));assert.equal(estimateLocal({},s),240);assert.equal(estimateLocal({deliverySamples:{MagpieT:[100,200,300]}},{class:'MagpieT'}),260);assert.equal(rankOffers([{id:1,take_with_ship:2,time_limit:60,board:3}], [s],st,{}).length,0);console.log('29 mission-auto checks passed; no live orders');
+ assert(!safeStage({objective:'\u0423\u043d\u0438\u0447\u0442\u043e\u0436\u0438\u0442\u044c \u043d\u0430\u043b\u0451\u0442\u0447\u0438\u043a\u043e\u0432'}));assert(safeStage({objective:'\u041f\u0440\u043e\u0441\u043a\u0430\u043d\u0438\u0440\u043e\u0432\u0430\u0442\u044c \u043a\u043e\u043d\u0442\u0435\u0439\u043d\u0435\u0440'}));assert(safeStage({objective:'\u0414\u043e\u0441\u0442\u0430\u0432\u0438\u0442\u044c 0/448 (Supplies)'}));assert(!safeStage({objective:'Unclear command'}));const mm={kind:SUPPLY,objective:'\u0423\u043d\u0438\u0447\u0442\u043e\u0436\u0438\u0442\u044c 0/2 (0/2)',seconds_left:600,where:{kind:'point',sector:93,x:1,y:2,z:0}};assert(isCombatMission(mm));assert.deepEqual(missionTargets(mm,{sector:{id:93},ships:[{id:3,stance:'hostile',x:1,y:2,z:0},{id:4,stance:'hostile',x:1,y:3,z:0},{id:5,stance:'neutral',x:1,y:2,z:0},{id:6,stance:'hostile',x:100,y:100,z:0}]}).map(x=>x.id),[3,4]);assert.equal(missionTargets(mm,{sector:{id:93},ships:[{id:3,stance:'hostile',x:1,y:2,z:0}]}).length,0);assert(safeStage({objective:'\u041f\u0440\u0438\u0441\u0442\u044b\u043a\u0443\u0439\u0442\u0435\u0441\u044c \u043a \u0441\u0442\u0430\u043d\u0446\u0438\u0438'}));assert.equal(estimateLocal({},s),240);assert.equal(estimateLocal({deliverySamples:{MagpieT:[100,200,300]}},{class:'MagpieT'}),260);assert.equal(rankOffers([{id:1,take_with_ship:2,time_limit:60,board:3}], [s],st,{}).length,0);console.log('40 mission-auto checks passed; no live orders');
 }
-module.exports={setup,offerInfo,objective,idleTrade,safe,canBuy,safeStage,missionTargets,isCombatMission,estimateLocal,rankOffers,selftest};
+module.exports={setup,allowedDifficulty,offerInfo,objective,idleTrade,safe,canBuy,safeStage,missionTargets,isCombatMission,estimateLocal,rankOffers,selftest};
 if(require.main===module)selftest();

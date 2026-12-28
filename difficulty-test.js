@@ -1,0 +1,1 @@
+'use strict';const a=require('assert/strict'),{allowedDifficulty:f}=require('./mission-auto');for(const d of ['Легко','Средне','Средний','Средняя','Easy','Medium'])a.ok(f({difficulty:d}));for(const d of ['Сложно','Hard','Очень сложно','',null,undefined,3,'Неизвестно'])a.ok(!f({difficulty:d}));a.ok(!f({}));console.log('15 difficulty checks passed (offline, no live orders)');

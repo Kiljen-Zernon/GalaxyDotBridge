@@ -65,7 +65,7 @@ async function main(){
  let chat=require('./game-chat').setup(base,require('./commands').build);chat.stat();let chatEpoch;
  const perf=require('./request-cache').setup(base);perf.status();
  const scopes=require('./scope'),auth=require('./ship-authority');
- let context=null,missionAuto=null,tradePolicy=null,latest=null,latestAt=0,requestKey=null,requestShip=null;
+ let context=null,missionAuto=null,tradePolicy=null,fleetDoctrine=null,latest=null,latestAt=0,requestKey=null,requestShip=null;
  function permit(s,id,auto=false){
   if(!s||s!==latest||!context)return false;
   return auth.authorized(s,id,{ready:connected&&red.ready(),sameGame:red.sameGame(),
@@ -76,6 +76,7 @@ async function main(){
   const c=scopes.select(base,s,pid,writeAtomic),changed=c.key!==context?.key;
   if(changed){
    missionAuto=require('./mission-auto').setup(c.dir,base);
+   fleetDoctrine=require('./fleet-doctrine').setup(base,c.dir);
    tradePolicy=require('./trade-policy').setup(c.dir);
    missionAuto.status();
   }
@@ -100,7 +101,7 @@ async function main(){
     const fresh=await tool('state',{pilot:'RED'});
     if(!fresh.ok)throw Error('No fresh RED state');
    }
-   if(!permit(latest,requestShip,origin==='mission'))throw Error('Ship authority changed before dispatch');
+   if(!permit(latest,requestShip,origin==='mission')||origin==='doctrine'&&(!context?.continuous||!fleetDoctrine?.authorization(latest,args)))throw Error('Ship authority changed before dispatch');
   }
   if(name==='order'&&(!red.sameGame()||orderEpoch!==red.epoch()||requestKey!==context?.key))throw Error('RED or session changed; reconcile before ordering');
   if(['order','take_pilot','release_pilot'].includes(name))perf.invalidate();
@@ -170,6 +171,7 @@ async function main(){
   orderEpoch=red.epoch();requestKey=context?.key;requestShip=args.ship;
   if(origin==='mission'&&(!context?.continuous||!approved(args.ship)||!['take_mission','fly_mission','do_mission','dock','fly_to','auto_trade'].includes(args.order)))
    return {ok:false,error:'Current hybrid authorization required; no automatic spending or combat'};
+  if(origin==='doctrine'&&(!context?.continuous||!fleetDoctrine?.authorization(latest,args)))return {ok:false,error:'Standing fleet policy or current ship authority not verified'};
   check(name,args);const receipt=orderJournal.begin(args);
   if(!receipt)return {ok:false,error:'Uncertain identical order; verify actual game state before retry'};
   try{const r=args.tradeMode===undefined?await performCore(name,args):await setTradeMode(args);if(r?.ok&&args.tradeMode){authorizeMode(args);r.hybrid_authorized=approved(args.ship);if(args.tradeMode==='hybrid'&&!r.hybrid_authorized)r.note='Hybrid preference saved; automation awaits fresh confirmation with continuous identity'}orderJournal.finish(receipt,r);return r}
@@ -202,7 +204,7 @@ async function main(){
   if(name==='chat-review-done')return chat.done(args.id);
   if(name==='order'){const r=await tool('state',{pilot:'RED'});
    if(!r?.ok||!red.ready()||orderEpoch!==red.epoch()||requestKey!==context?.key)return {ok:false,error:'Session no longer verified'};
-   if(args.ship!==undefined&&(!r?.ok||!permit(r.state,args.ship,origin==='mission')))return {ok:false,error:'Positive authority required'};
+   if(args.ship!==undefined&&(!r?.ok||!permit(r.state,args.ship,origin==='mission')||origin==='doctrine'&&(!context?.continuous||!fleetDoctrine?.authorization(r.state,args))))return {ok:false,error:'Positive authority required'};
    if(extended.validate(args)){if(!r?.ok)return {ok:false,error:'Cannot verify current game state'};return extended.execute(args,r.state,(n,p)=>tool(n,{...p,pilot:'RED'}),p=>tool('order',{...p,pilot:'RED',_bridgeVerified:bridgeToken}),allowedShip);}if(factionControl.validate(args)){if(!r?.ok)return {ok:false,error:'Cannot verify current game state'};return factionControl.execute(args,r.state,tool,allowedShip);}if(args.order==='add_goal'){const s=r?.state;if(!r?.ok||s?.you_lead?.faction_as_ceo!==true||!s.faction)return {ok:false,error:'CEO authority must be verified in-game'};if(args.what==='defend'&&!s.faction.sectors?.some(x=>x.id===args.sector))return {ok:false,error:'Defense target must belong to the faction'};}else if(!r?.ok||!allowedShip(r.state||{},args.ship))return {ok:false,error:'Ship not entrusted, is player-controlled, or authorization cannot be verified'};}
   return tool(name,{...args,pilot:'RED'});
  }
@@ -254,7 +256,16 @@ async function main(){
   if(busy||draining()||!red.ready()||!joined||!connected||!missionAuto||Date.now()-lastMissionTick<missionAuto.interval()||fs.readdirSync(q).some(x=>x.endsWith('.request.json')))return;
   lastMissionTick=Date.now();
   busy=true;
-  try{origin='mission';await missionAuto.tick(cachedRead,perform,approved)}catch(e){try{missionAuto.status(e.message)}catch{}}
+  try{
+   if(fleetDoctrine?.config().enabled&&context?.continuous&&!fs.existsSync(path.join(base,'mission-auto-paused.flag'))){
+    origin='doctrine';const a=await tool('state',{pilot:'RED'}),m=await tool('missions',{pilot:'RED'});
+    if(a.ok&&m.ok&&Array.isArray(m.missions?.active)&&context?.continuous){
+     const enroll=ship=>{const v=auth.personal(latest,ship.id),modes=tradePolicy.snapshot();if(!v||auth.identifyShip(v)!==auth.identifyShip(ship)||modes[ship.id]&&modes[ship.id]!=='hybrid')return;if(!modes[ship.id])tradePolicy.set(ship.id,'hybrid');orderEpoch=red.epoch();requestKey=context.key;authorizeMode({ship:ship.id,tradeMode:'hybrid'});};
+     if(await fleetDoctrine.tick((name,args={})=>tool(name,{...args,pilot:'RED'}),perform,a.state,m.missions,enroll))return;
+    }
+   }
+   origin='mission';await missionAuto.tick(cachedRead,perform,approved)
+  }catch(e){try{missionAuto.status(e.message)}catch{}}
   finally{origin='direct';busy=false}
  }
  setTimeout(missionAutoTick,25000);setInterval(missionAutoTick,15000);

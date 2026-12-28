@@ -28,3 +28,10 @@
 !/test-red-recovery.js
 !/test-personal-controls.js
 !/fleet-map.py
+
+!/fleet-doctrine.js
+!/fleet-doctrine-test.js
+!/fleet-doctrine.example.json
+!/fleet-doctrine-policy.md
+!/difficulty-test.js
+!/loaded-sunwatch-test.js

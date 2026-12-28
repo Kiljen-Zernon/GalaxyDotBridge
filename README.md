@@ -71,3 +71,7 @@ Every 90 seconds the read-only observer includes a `fleet_damage` section in `pe
 ## Optional autosave fleet map
 
 Install Pillow (`python -m pip install Pillow`) and run on Windows: `python fleet-map.py --output reports`. It reads the newest `Sandbox_Auto*.sav` without changing it and renders a faction-colored schematic, ship IDs, confirmed next gates and estimated shortest routes. Use `--save-dir` for a different save directory or `--factions` for your own compatible faction palette JSON; defaults are approximate. Estimated routes are not safety recommendations or live navigation. This experimental parser supports the tested save layout only; a changing or incompatible save may be rejected. Generated reports, autosaves and local histories are private and must not be committed.
+
+## Optional standing fleet doctrine
+
+Enable the local configuration once to classify newly built personal ships, select native trade/mining, dynamically scout visible eligible mission boards once the fleet exceeds ten non-drone traders, and seek compatible corvette missions after an observed ten-minute external-order pause. Hybrid sealed delivery now permits verified combat traders with enough free volume to retain ordinary cargo. See [standing fleet policy](fleet-doctrine-policy.md) for configuration, safety gates and limitations; specialized gas collection, mining scout homes and automatic faction replacement are not claimed as live-tested implementations. Public default remains disabled until explicitly enabled by the operator.
