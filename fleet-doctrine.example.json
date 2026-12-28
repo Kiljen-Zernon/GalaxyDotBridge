@@ -17,6 +17,11 @@
     "factionLoss": "replacement-with-native-authority-and-budget",
     "price": "standard-equipped-ship",
     "gas": "stop-in-cloud-fill-sell-safe-best-credits-per-hour",
-    "mining": "economic-by-default; designated local mining scouts"
+    "mining": "economic-by-default; designated local mining scouts",
+    "emergencyRepairArmorBelow": 50,
+    "emergencyRepairHullBelow": 100,
+    "opportunisticRepairArmorBelow": 100,
+    "stagnationMinutes": 5,
+    "blockedMarket": "nearest-safe-profitable-buyer"
   }
 }
