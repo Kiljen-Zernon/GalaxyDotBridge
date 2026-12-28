@@ -239,16 +239,16 @@ async function main(){
   try{if(draining()&&!busy&&!monitorRunning&&!pending.size)writeAtomic(path.join(base,'restart.ready'),{pid:process.pid,nonce:fs.readFileSync(path.join(base,'restart.request'),'utf8')});}catch(e){status(e.message)}
  },2000);
  setInterval(()=>{try{perf.status()}catch{}},30000);
- let lastWaitAt=0;
+ let lastWaitAt=0,lastHistoryPoll=0;
  async function gameChatTick(){
-  if(busy||draining()||!red.ready()||!joined||!connected||Date.now()-lastWaitAt<(chat.recentlyActive()?5000:10000))return;
+  if(busy||draining()||!red.ready()||!joined||!connected||red.due()||monitorRunning||Date.now()-lastWaitAt<250)return;
   if(fs.readdirSync(q).some(x=>x.endsWith('.request.json')))return;
   busy=true;
-  try{lastWaitAt=Date.now();const event=await tool('wait',{pilot:'RED',seconds:2});if(!event?.ok||!red.ready())throw Error(event?.error||'RED heartbeat failed');await chat.processOne(perform);chat.stat();}
+  try{lastWaitAt=Date.now();const event=await tool('wait',{pilot:'RED',seconds:6});if(!event?.ok||!red.ready())throw Error(event?.error||'RED heartbeat failed');if(Date.now()-lastHistoryPoll>=10000&&!red.due()&&!fs.readdirSync(q).some(x=>x.endsWith('.request.json'))){lastHistoryPoll=Date.now();await tool('state',{pilot:'RED'});}await chat.processOne(perform);chat.stat();}
   catch(e){try{chat.stat(e.message)}catch{}}
   finally{busy=false;}
  }
- setInterval(gameChatTick,5000);
+ setInterval(gameChatTick,1000);
  let lastMissionTick=0;
  async function missionAutoTick(){
   if(busy||draining()||!red.ready()||!joined||!connected||!missionAuto||Date.now()-lastMissionTick<missionAuto.interval()||fs.readdirSync(q).some(x=>x.endsWith('.request.json')))return;

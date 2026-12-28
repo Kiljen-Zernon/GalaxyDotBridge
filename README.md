@@ -60,3 +60,14 @@ Personal commodity purchases use the player’s budget, an explicit price cap, v
 ### Fleet damage monitoring
 
 Every 90 seconds the read-only observer includes a `fleet_damage` section in `personal-trade-health.json` with hull, armor, shield, visible threats, damage changes and repair status for observed personal vessels (including the player ship as read-only). Repeated unchanged observations do not create new events. Shields below full are not automatically treated as permanent damage; out-of-sight or missing data remain unknown. Repair candidates require verified authority, empty cargo, no active missions and a visible safe sector. Monitoring never orders or pays for repairs automatically.
+
+## In-game chat and mission workflows (0.1.1)
+
+- RED reads both authorized native chat events and new lines from the game's chat history. It establishes a fresh baseline after reconnect, deduplicates messages, and never replays old commands. Messages from NPCs, explicitly other-addressed lines or messages without command authority are ignored. An explicit RED prefix is required for orders received through unaddressed history.
+- Built-in Russian conversational replies cover status, balance, fleet, greetings and help without a language model. Local replies can use the game's own voice feature when enabled in the game. Complex questions go into a local review inbox (`node commands.js game-chat-inbox --raw`; after verified reply: `node commands.js game-chat-done REVIEW_ID --raw`). A review is not a completed order, and external AI review requires the operator's own integration.
+- Short native waiting and periodic history verification run only while the companion session is valid and the request queue is idle. Orders and heartbeat/monitoring have priority.
+- `trade SHIP` is trade only; `trade-missions SHIP` explicitly authorizes experimental hybrid mode. Existing paid cargo and active missions are preserved. Native offers, capacity, permissions, route visibility, deadlines and funds must be verified. No guaranteed sector lock, independent combat autopilot, universal mission support, or guaranteed completion; only native game capabilities are available.
+
+## Optional autosave fleet map
+
+Install Pillow (`python -m pip install Pillow`) and run on Windows: `python fleet-map.py --output reports`. It reads the newest `Sandbox_Auto*.sav` without changing it and renders a faction-colored schematic, ship IDs, confirmed next gates and estimated shortest routes. Use `--save-dir` for a different save directory or `--factions` for your own compatible faction palette JSON; defaults are approximate. Estimated routes are not safety recommendations or live navigation. This experimental parser supports the tested save layout only; a changing or incompatible save may be rejected. Generated reports, autosaves and local histories are private and must not be committed.
