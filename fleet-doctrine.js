@@ -34,7 +34,7 @@ function route(map,start,end,max=3){
  return null;
 }
 function localSafe(place){return !!place?.sector?.owner&&Array.isArray(place.ships)&&!place.ships.some(s=>s.stance==='hostile')&&(place.stations||[]).some(t=>friendly(t.stance)&&t.owner===place.sector.owner);}
-function nearestTwo(rows,board,map,active){return rows.filter(x=>isCombat(x.r)&&!active.some(m=>m.ship===x.s.id)&&sound(x.s)).map(x=>({...x,route:route(map,x.s.sector,board.sector,3)})).filter(x=>x.route).sort((a,b)=>a.route.length-b.route.length||a.s.id-b.s.id).slice(0,2);}
+function nearestTwo(rows,board,map,active){return rows.filter(x=>isCombat(x.r)&&x.s.hull===100&&x.s.armor>=50).map(x=>({...x,route:route(map,x.s.sector,board.sector,2)})).filter(x=>x.route).sort((a,b)=>a.route.length-b.route.length||a.s.id-b.s.id).slice(0,2);}
 function setup(base,sessionDir=base){
  const file=path.join(sessionDir,'fleet-doctrine-state.json');let data={ships:{},stations:{},corvetteStages:{}};try{data={...data,...JSON.parse(fs.readFileSync(file,'utf8'))}}catch{}
  let pending=null;
@@ -87,23 +87,52 @@ function setup(base,sessionDir=base){
     if(s.docked_at===x.board.station){if(await send(s,r,{order:'take_mission',ship:s.id,id:x.o.id}))return true;}
     else {if(String(s.order||'').includes(x.board.name||'__not_board__'))break;if(await send(s,r,{order:'dock',ship:s.id,station:x.board.station}))return true;}break;
    }
+   // No compatible visible offer: patrol verified nearby outposts, least recently visited first.
+   if(!Number.isSafeInteger(s.docked_at)&&!idle(s))continue;
+   const rec=data.ships[s.id],visits=rec.boardVisits??={};
+   if(Number.isSafeInteger(s.docked_at))visits[s.docked_at]=now;
+   const sectors=(mp.map?.sectors||[]).map(v=>({v,rt:route(mp,s.sector,v.id)})).filter(x=>x.rt&&x.rt.length>1).sort((a,b)=>a.rt.length-b.rt.length||a.v.id-b.v.id);
+   const places=new Map(),checked=async id=>{if(!places.has(id))places.set(id,await place(id));return places.get(id);};
+   const patrol=[];
+   for(const {v,rt} of sectors){
+    let safe=true;for(const sec of rt){const p=await checked(sec);if(!localSafe(p)||p.stations?.some(t=>t.stance==='hostile')){safe=false;break;}}if(!safe)continue;
+    for(const t of (await checked(v.id)).stations||[]){
+     if(t.id===s.docked_at||!Number.isSafeInteger(t.id)||!friendly(t.stance)||!['\u0410\u0432\u0430\u043d\u043f\u043e\u0441\u0442','outpost'].includes(t.kind))continue;
+     patrol.push({t,rt,visited:visits[t.id]||0});
+    }
+   }
+   patrol.sort((a,b)=>a.visited-b.visited||a.rt.length-b.rt.length||a.t.id-b.t.id);
+   for(const x of patrol){if(await send(s,r,{order:'dock',ship:s.id,station:x.t.id})){visits[x.t.id]=now;save();return true;}}
   }
   if(!scouting)return;
-  // Each scout maintains one distinct board and ranks two nearby eligible combat ships.
+  // One scout per board, 0-1 jump preferred, two maximum. Spread coverage over the fleet.
   for(const {s,r} of rows.filter(x=>x.r==='tradeDrone')){
    if(!sound(s)||active.some(x=>x.ship===s.id))continue;
-   const mp=await map(s.sector),current=boards.find(b=>b.station===s.docked_at),hold=current&&offers.some(o=>o.board===current.station&&nearestTwo(rows,current,mp,active).some(x=>suitable(o,x.s,x.r)));
-   if(hold)continue;
-   if(!cargoEmpty(s))continue; // never cancel a paid shipment for a scout
+   const mp=await map(s.sector),current=boards.find(b=>b.station===s.docked_at);
+   const places=new Map(),checked=async id=>{if(!places.has(id))places.set(id,await place(id));return places.get(id);};
+   const safeRoute=async rt=>{for(const sec of rt)if(!localSafe(await checked(sec)))return false;return true;};
    const candidates=[];
-   for(const board of boards){if(board.station===s.docked_at||occupied.has(board.station))continue;const rt=route(mp,s.sector,board.sector);if(!rt)continue;const bm=await map(board.sector),near=nearestTwo(rows,board,bm,active);if(!near.length)continue;
-    const lead=offers.some(o=>o.board===board.station&&near.some(x=>suitable(o,x.s,x.r)));candidates.push({board,rt,lead});
+   for(const board of boards){
+    if(board.station!==s.docked_at&&occupied.has(board.station))continue;
+    const rt=route(mp,s.sector,board.sector);if(!rt||!await safeRoute(rt))continue;
+    const bm=await map(board.sector),near=[];
+    for(const x of nearestTwo(rows,board,bm,active))if(await safeRoute(x.route))near.push(x);
+    if(!near.length)continue;
+    const dest=await checked(board.sector);if(!dest?.stations?.some(v=>v.id===board.station&&friendly(v.stance)))continue;
+    const lead=offers.some(o=>o.board===board.station&&near.some(x=>!active.some(m=>m.ship===x.s.id)&&suitable(o,x.s,x.r)));
+    const duplicate=near.reduce((sum,x)=>sum+rows.filter(y=>y.r==='tradeDrone'&&y.s.id!==s.id).filter(y=>{
+     const target=boards.find(b=>b.station===data.stations[y.s.id]||b.station===y.s.docked_at);return target&&route(bm,target.sector,x.s.sector,2);
+    }).length,0);
+    candidates.push({board,rt,lead,duplicate,close:near[0].route.length});
    }
-   candidates.sort((a,b)=>Number(b.lead)-Number(a.lead)||a.rt.length-b.rt.length||a.board.station-b.board.station);
-   for(const x of candidates){let safe=true;for(const sec of x.rt)if(!localSafe(await place(sec))){safe=false;break;}if(!safe)continue;const dest=await place(x.board.sector);if(!dest?.stations?.some(v=>v.id===x.board.station&&friendly(v.stance)))continue;
+   const here=candidates.find(x=>x.board.station===s.docked_at);if(here?.lead)continue;
+   candidates.sort((a,b)=>Number(b.lead)-Number(a.lead)||a.close-b.close||a.duplicate-b.duplicate||a.rt.length-b.rt.length||a.board.station-b.board.station);
+   for(const x of candidates){
+    if(x.board.station===s.docked_at)break;
+    if(!cargoEmpty(s))continue; // Preserve paid cargo; loaded/isolated scouts need a verified manual relocation.
     if(await send(s,r,{order:'dock',ship:s.id,station:x.board.station}))return true;
    }
-   if(idle(s)&&localSafe(await place(s.sector))&&await send(s,r,{order:'auto_trade',ship:s.id}))return true;
+   if(!here&&idle(s)&&cargoEmpty(s)&&localSafe(await checked(s.sector))&&await send(s,r,{order:'auto_trade',ship:s.id}))return true;
   }
  }
  return{tick,authorization,config};

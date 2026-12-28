@@ -10,7 +10,7 @@
     ],
     "scoutTraderThreshold": 10,
     "scoutNearbyShips": 2,
-    "scoutMaxJumps": 3,
+    "scoutMaxJumps": 2,
     "corvetteIdleMinutes": 10,
     "safetyBeforeCreditsPerHour": true,
     "personalLoss": "report-only",
@@ -22,6 +22,8 @@
     "emergencyRepairHullBelow": 100,
     "opportunisticRepairArmorBelow": 100,
     "stagnationMinutes": 5,
-    "blockedMarket": "nearest-safe-profitable-buyer"
+    "blockedMarket": "nearest-safe-profitable-buyer",
+    "scoutPreferredJumps": 1,
+    "corvetteNoOffer": "safe outpost patrol; least recently checked"
   }
 }
