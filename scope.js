@@ -12,7 +12,7 @@ function current(base){
 let birthPid,birthValue,checkedAt=0;
 function processStart(pid){
  if(!Number.isSafeInteger(pid)||pid<=0)return null;
- if(birthPid===pid&&(birthValue||Date.now()-checkedAt<120000))return birthValue;
+ if(birthPid===pid&&Date.now()-checkedAt<(birthValue===null?10000:30000))return birthValue;
  checkedAt=Date.now();birthPid=pid;birthValue=null;
  const cp=require('child_process'),ps=path.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
  const r=cp.spawnSync(ps,['-NoProfile','-NonInteractive','-Command',
@@ -28,14 +28,18 @@ function identify(old,s,pid,now,birth=null){
  const ids=s.led_ships.map(v=>v?.id);const unique=new Set(ids).size===ids.length;
  const anchors=Object.fromEntries(s.led_ships.filter(v=>unique&&v?.stance==='own'&&v.owner===''&&Number.isSafeInteger(v.id)&&v.class).map(v=>[v.id,[v.class,v.serial??null]]));
  const overlap=Object.keys(anchors).filter(k=>old?.anchors?.[k]!==undefined);
+ const sameInstance=old?.pid===pid&&old.instance===instance;
+ const missingBirth=!!(sameInstance&&birth===null&&old.birth!=null);
+ const recoveredBirth=!!(sameInstance&&birth!==null&&old.birth==null);
  const consistent=unique&&overlap.length>=2&&overlap.every(k=>JSON.stringify(anchors[k])===JSON.stringify(old.anchors[k]));
- const sameProcess=old?.pid===pid&&(birth!==null?old.birth===birth:old.instance===instance&&old.birth==null);
+ const sameProcess=old?.pid===pid&&(birth!==null?old.birth===birth||recoveredBirth:sameInstance);
  const sameRun=sameProcess&&now>=old.at&&now-old.at<=180000&&s.time>=old.time&&s.time-old.time<=3600;
  const individual=JSON.stringify(s.led_ships.filter(x=>x?.owner===''&&x.stance==='own').map(x=>[x.id,x.class??null,x.name??null]).sort((a,b)=>a[0]-b[0]));
  const uncertain=sameRun&&!old.known&&Object.keys(anchors).length<2&&old.individual===individual&&old.instance===instance;
  const key=known?hash(['native',native]):(sameRun&&consistent&&!old.known)||uncertain?old.key:hash(['local',crypto.randomUUID()]);
- const exact=!!(old&&old.key===key&&sameRun&&consistent);
- return {key,known,native:known?native:null,pid,birth,instance,individual,anchors,time:s.time,at:now,continuous:exact,since:key===old?.key?old.since:now};
+ // A missing process observation retains scope but must not authorize writes.
+ const exact=!!(old&&old.key===key&&sameRun&&consistent&&!missingBirth);
+ return {key,known,native:known?native:null,pid,birth:missingBirth&&key===old.key?old.birth:birth,birthConfirmed:birth!==null,instance,individual,anchors,time:s.time,at:now,continuous:exact,since:key===old?.key?old.since:now};
 }
 function select(base,s,pid,write){
  const fp=path.join(base,'red-scope.json'),old=read(fp);
