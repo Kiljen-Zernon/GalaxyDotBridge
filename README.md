@@ -79,3 +79,5 @@ Enable the local configuration once to classify newly built personal ships, sele
 ### RED session continuity
 
 A transient failure to read the game process creation time no longer rotates the local session when the same bridge instance, PID, fleet identity and time progression still agree. Automatic writes remain disabled until process evidence returns. A confirmed process change, inconsistent fleet identity or time rollback still resets local continuity. Run `node scope-continuity-test.js` for the standalone offline regression checks.
+
+Docking also recognizes the game's flat `ship`/`order` acknowledgement and blocks duplicate automated docking while the ship is already en route, including when the native `under_way` field is absent. Run `node dock-in-progress-test.js` to check the supported response shapes.
