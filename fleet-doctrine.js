@@ -10,6 +10,8 @@ const easy=o=>['легко','средне','средний','средняя','ea
 const cargoEmpty=s=>!!s?.cargo&&Object.values(s.cargo).every(x=>x===0);
 const free=s=>Number.isFinite(s?.cargo_free_m3)?s.cargo_free_m3:0;
 const sealed=s=>Object.entries(s?.cargo||{}).some(([k,n])=>n>0&&/^sealed(?:_|$)/i.test(k));
+const dockInProgress=s=>!!s&&s.docked_at==null&&(/\u043a\u0443\u0440\u0441:/iu.test(String(s.doing||''))||/^(?:\u043f\u0440\u0438\u0441\u0442\u044b\u043a\u043e\u0432\u0430\u0442\u044c\u0441\u044f \u0438 \u0436\u0434\u0430\u0442\u044c|dock and wait)(?:\s|[·:]|$)/iu.test(String(s.order||'')));
+function ackOrder(args,result){if(result?.ok!==true)return null;if(result.ship===args.ship&&Number.isSafeInteger(args.ship)&&typeof result.order==='string')return result.order;return typeof result.ship?.order==='string'&&(!Number.isSafeInteger(result.ship.id)||result.ship.id===args.ship)?result.ship.order:null;}
 const idle=s=>['','нет приказов','no orders'].includes(norm(s?.order));
 const sound=s=>s?.hull===100&&s.armor>=90&&s.shield>=90&&!s.under_way&&!s.waiting_orders?.length;
 const readConfig=base=>{try{const c=JSON.parse(fs.readFileSync(path.join(base,'fleet-doctrine.json'),'utf8'));return {enabled:c.enabled===true,classes:{...DEFAULTS,...c.classes},miningScoutHomes:c.miningScoutHomes||{}}}catch{return {enabled:false,classes:DEFAULTS}}};
@@ -40,7 +42,7 @@ function setup(base,sessionDir=base){
  let pending=null;
  function save(){const t=file+'.tmp';fs.writeFileSync(t,JSON.stringify(data));fs.renameSync(t,file);}
  function config(){return readConfig(base);}
- function authorization(st,args){const c=config(),v=auth.personal(st,args?.ship);return c.enabled&&!!v&&!!pending&&pending.tag===auth.identifyShip(v)&&pending.sector===v.sector&&pending.order===v.order&&JSON.stringify(pending.cargo)===JSON.stringify(v.cargo)&&JSON.stringify(pending.args)===JSON.stringify(Object.fromEntries(Object.entries(args).filter(([k])=>k!=='pilot')))&&role(v,c)===pending.role;}
+ function authorization(st,args){const c=config(),v=auth.personal(st,args?.ship);return c.enabled&&!!v&&!!pending&&!(args.order==='dock'&&dockInProgress(v))&&pending.tag===auth.identifyShip(v)&&pending.sector===v.sector&&pending.order===v.order&&JSON.stringify(pending.cargo)===JSON.stringify(v.cargo)&&JSON.stringify(pending.args)===JSON.stringify(Object.fromEntries(Object.entries(args).filter(([k])=>k!=='pilot')))&&role(v,c)===pending.role;}
  async function tick(read,perform,st,m,enroll,now=Date.now()){
   const c=config();if(!c.enabled||!Array.isArray(m?.active))return false;
   const rows=fleet(st,c),scouting=threshold(rows),occupied=new Set();
@@ -53,15 +55,16 @@ function setup(base,sessionDir=base){
   const place=async sector=>{const z=await read('state',{sector});return z.ok?z.state.places?.find(x=>x.sector?.id===sector):null;};
   const map=async sector=>read('map',{from:sector,jumps:3});
   async function send(s,r,args){
+   if(args.order==='dock'&&dockInProgress(s))return false;
    if(data.ships[s.id]?.lastAttempt&&now-data.ships[s.id].lastAttempt<60000)return false;
    const current=await read('state',{}),currentM=await read('missions',{}),v=auth.personal(current.state,s.id);
-   if(!current.ok||!currentM.ok||!v||auth.identifyShip(v)!==auth.identifyShip(s)||v.sector!==s.sector||v.order!==s.order||!sound(v))return false;
+   if(!current.ok||!currentM.ok||!v||auth.identifyShip(v)!==auth.identifyShip(s)||v.sector!==s.sector||v.order!==s.order||!sound(v)||args.order==='dock'&&dockInProgress(v))return false;
    if(args.order!=='fly_mission'&&currentM.missions.active?.some(x=>x.ship===s.id))return false;
    if(args.order==='take_mission'&&!currentM.missions.offers?.some(x=>x.id===args.id&&suitable(x,v,r)))return false;
    if(['auto_trade','auto_mine'].includes(args.order)&&!cargoEmpty(v))return false;
    if(r==='tradeDrone'&&args.order==='dock'&&!cargoEmpty(v)&&!data.stations[s.id])return false;
    data.ships[s.id].lastAttempt=now;save();pending={tag:auth.identifyShip(v),sector:v.sector,order:v.order,role:r,args,cargo:v.cargo};
-   try{const z=await perform('order',args);if(z?.ok){data.ships[s.id].expected=z.ship?.order??null;if(args.order==='take_mission')data.ships[s.id].managedMission=args.id;if(r==='tradeDrone'&&args.order==='dock')data.stations[s.id]=args.station;if(r==='tradeDrone'&&args.order==='auto_trade')delete data.stations[s.id];save();return true;}return false;}finally{pending=null;}
+   try{const z=await perform('order',args);if(z?.ok){data.ships[s.id].expected=ackOrder(args,z);if(args.order==='take_mission')data.ships[s.id].managedMission=args.id;if(r==='tradeDrone'&&args.order==='dock')data.stations[s.id]=args.station;if(r==='tradeDrone'&&args.order==='auto_trade')delete data.stations[s.id];save();return true;}return false;}finally{pending=null;}
   }
   // Preserve in-progress missions: advance only known, current native corvette stages.
   for(const {s,r} of rows.filter(x=>x.r==='corvette')){
@@ -144,4 +147,4 @@ function selftest(){
  assert(!suitable({kind:'Доставка',difficulty:'Тяжело',ship_can_fly_it:true,can_take_now:true,offer_ends_in:1000,briefing:'занимает 4 м³'},ship,'combatTrader'));assert(!suitable({kind:'Доставка',difficulty:'Легко',ship_can_fly_it:true,can_take_now:true,offer_ends_in:1000,briefing:'занимает 5 м³'},ship,'combatTrader'));
  const mp={map:{sectors:[{id:1,stance:'neutral',owner:'a',gates_to:[2]},{id:2,stance:'neutral',owner:'a',gates_to:[3]},{id:3,stance:'hostile',owner:'b',gates_to:[]}]}};assert.deepEqual(route(mp,1,2),[1,2]);assert.equal(route(mp,1,3),null);assert(!localSafe({sector:{owner:'x'},ships:[]}));console.log('Fleet doctrine classification, threshold, capacity and safe route checks passed');
 }
-module.exports={setup,role,readConfig,threshold,suitable,route,nearestTwo,localSafe,selftest};if(require.main===module)selftest();
+module.exports={dockInProgress,ackOrder,setup,role,readConfig,threshold,suitable,route,nearestTwo,localSafe,selftest};if(require.main===module)selftest();
