@@ -1,0 +1,15 @@
+'use strict';
+const a=require('assert/strict'),d=require('./fleet-doctrine');
+const dock={order:'dock',ship:7,station:10};
+a(d.dockInProgress({doing:'Курс: Аванпост'}));
+a(d.dockInProgress({order:'Пристыковаться и ждать · Аванпост'}));
+a(d.dockInProgress({order:'Dock and wait: Outpost'}));
+a(!d.dockInProgress({order:'Пристыковаться и ждать · Аванпост',docked_at:10}));
+a(!d.dockInProgress({doing:'На позиции'}));
+a(!d.dockInProgress(null));
+a.equal(d.ackOrder(dock,{ok:true,ship:7,order:'dock prompt'}),'dock prompt');
+a.equal(d.ackOrder(dock,{ok:true,ship:8,order:'dock prompt'}),null);
+a.equal(d.ackOrder(dock,{ok:true,ship:{id:7,order:'native'}}),'native');
+a.equal(d.ackOrder(dock,{ok:true,ship:{id:8,order:'native'}}),null);
+a.equal(d.ackOrder(dock,{ok:false,ship:7,order:'dock prompt'}),null);
+console.log('Native transit and acknowledgement regression checks passed');
