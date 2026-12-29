@@ -75,3 +75,7 @@ Install Pillow (`python -m pip install Pillow`) and run on Windows: `python flee
 ## Optional standing fleet doctrine
 
 Enable the local configuration once to classify newly built personal ships, select native trade/mining, dynamically scout distinct eligible mission boards within at most two verified safe jumps (prefer zero or one) of nearby mission-capable ships once the fleet exceeds ten non-drone traders, and seek compatible corvette missions after an observed ten-minute external-order pause; if no suitable offer is visible, patrol the least recently checked reachable safe outposts. Hybrid sealed delivery now permits verified combat traders with enough free volume to retain ordinary cargo. See [standing fleet policy](fleet-doctrine-policy.md) for configuration, safety gates and limitations; specialized gas collection, mining scout homes and automatic faction replacement are not claimed as live-tested implementations. Public default remains disabled until explicitly enabled by the operator.
+
+### RED session continuity
+
+A transient failure to read the game process creation time no longer rotates the local session when the same bridge instance, PID, fleet identity and time progression still agree. Automatic writes remain disabled until process evidence returns. A confirmed process change, inconsistent fleet identity or time rollback still resets local continuity. Run `node scope-continuity-test.js` for the standalone offline regression checks.
