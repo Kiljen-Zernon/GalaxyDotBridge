@@ -59,7 +59,7 @@ Personal commodity purchases use the player’s budget, an explicit price cap, v
 
 ### Fleet damage monitoring
 
-Every 90 seconds the read-only observer includes a `fleet_damage` section in `personal-trade-health.json` with hull, armor, shield, visible threats, damage changes and repair status for observed personal vessels (including the player ship as read-only). Repeated unchanged observations do not create new events. Shields below full are not automatically treated as permanent damage; out-of-sight or missing data remain unknown. Repair candidates require verified authority, empty cargo, no active missions and a visible safe sector. Monitoring never orders or pays for repairs automatically.
+Every 60 seconds the read-only observer includes a `fleet_damage` section in `personal-trade-health.json` with hull, armor, shield, visible threats, damage changes and repair status for observed personal vessels (including the player ship as read-only). Repeated unchanged observations do not create new events. Shields below full are not automatically treated as permanent damage; out-of-sight or missing data remain unknown. Repair candidates require verified authority, empty cargo, no active missions and a visible safe sector. Monitoring never orders or pays for repairs automatically.
 
 ## In-game chat and mission workflows (0.1.1)
 
@@ -81,3 +81,9 @@ Enable the local configuration once to classify newly built personal ships, sele
 A transient failure to read the game process creation time no longer rotates the local session when the same bridge instance, PID, fleet identity and time progression still agree. Automatic writes remain disabled until process evidence returns. A confirmed process change, inconsistent fleet identity or time rollback still resets local continuity. Run `node scope-continuity-test.js` for the standalone offline regression checks.
 
 Docking also recognizes the game's flat `ship`/`order` acknowledgement and blocks duplicate automated docking while the ship is already en route, including when the native `under_way` field is absent. Run `node dock-in-progress-test.js` to check the supported response shapes.
+
+## Full fleet inventory (native list limit)
+
+The observer now reconciles the live `you_lead.ships` count and the native `led_ships` identity list with the most recent stable local autosave once per minute. It writes `full-fleet-health.json` separately from the trade ledger, so a finance-snapshot race does not hide fleet growth. In a live game the native list returned only 40 entries even with whole-company authority; a successful reconciliation matched the entire larger personal fleet and all native identity anchors. Newly built ships not in the native list are shown as `unseen`; `unseen_saved_idle` identifies historical idle candidates for follow-up. Destroyed hulls, crew pods and the player-controlled ship are excluded from the remote fleet count.
+
+This is **read-only** and experimental. The autosave can lag behind new launches; a count/identity mismatch or old save is marked as unverified instead of silently dropping ships. Saved records are never elevated to native command authority. Use fresh native state or the game's normal UI before assigning tasks to an unseen ship. It cannot guarantee automatic commands to ships omitted by the game's API. Run `python full_fleet_roster.py` for offline reconciliation checks. Keep `full-fleet-health.json` local; it can include private game state.
