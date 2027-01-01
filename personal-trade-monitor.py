@@ -2,7 +2,7 @@
 No orders, no game modifications, no power or restart controls."""
 import collections, datetime as dt, importlib.util, json, math, os, pathlib, subprocess, sys, time, tempfile
 ROOT=pathlib.Path(__file__).resolve().parent
-PERIOD=90
+PERIOD=60
 HEALTH=ROOT/'personal-trade-health.json'
 HISTORY=ROOT/'personal-trade-history.json'
 def read(p,default=None):
@@ -106,8 +106,17 @@ def damage_snapshot(state,previous,now):
 def monitor():
     status=read(ROOT/'status.json',{})
     if not status.get('joined') or not status.get('adapter') or time.time()-parse(status['updated'])>45:raise RuntimeError('Bridge disconnected or stale')
+    before,_=metrics['scope'](ROOT)
     state=getstate()
     c,folder=metrics['scope'](ROOT)
+    roster={'ok':False,'error':'Current campaign or scope changed','read_only':True}
+    try:
+        if before['key']!=c['key'] or not c.get('continuous') or not c.get('birthConfirmed') or not before['time']-2<=state['time']<=c['time']+2:raise RuntimeError('Current campaign or scope changed')
+        from full_fleet_roster import inspect
+        roster=inspect(state)
+        if metrics['scope'](ROOT)[0]['key']!=c['key']:raise RuntimeError('Campaign changed during roster read')
+    except Exception as exc:roster={'ok':False,'error':str(exc)[:240],'read_only':True}
+    atomic(ROOT/'full-fleet-health.json',dict(roster,updated=utc(),scope=c['key'],game_time=state['time']))
     if state.get('you_lead',{}).get('whole_company') is not True or state.get('time')!=c['time']:raise RuntimeError('Authority or snapshot changed')
     key=c['key'];hist=folder/'personal-trade-history.json'
     old=read(hist,{})
@@ -135,6 +144,7 @@ def monitor():
         pid=os.getpid(),funds=funds,ships=list(ships.values()),missing=list(missing.values()),trade_finance=summary,
         fleet_damage=damage,
         confirmed_losses=confirmed,unassigned_historical_losses=archived,loss_note='Missing is not destroyed. No inferred replacement costs.')
+    result['fleet_roster']=roster
     atomic(HEALTH,result);return result
 def selftest():
     state={'time':500,'player':{'credits':50000,'you_may_spend':0},'led_ships':[{'id':1,'stance':'own','owner':'','order':'Autotrade','hull':100,'armor':100,'sector':7,'cargo':{'ore':10}},{'id':2,'stance':'own','owner':'FACTION','order':'Autotrade'}],'places':[{'sector':{'id':7},'ships':[{'stance':'hostile'}]}]}
@@ -171,12 +181,13 @@ def watch():
     failures=0
     try:
         while True:
+            started=time.monotonic()
             try:monitor();failures=0
             except Exception as e:
                 failures+=1
                 atomic(HEALTH,{'ok':False,'updated':utc(),'read_only':True,'orders_sent':0,'error':str(e),'pid':os.getpid(),'consecutive_failures':failures})
                 if failures>=4:time.sleep(30)
-            time.sleep(PERIOD)
+            time.sleep(max(1,PERIOD-(time.monotonic()-started)))
     finally:lock.seek(0);msvcrt.locking(lock.fileno(),msvcrt.LK_UNLCK,1);lock.close()
 if __name__=='__main__':
     if '--selftest' in sys.argv:selftest()
