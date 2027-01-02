@@ -125,10 +125,13 @@ def monitor():
     old=read(hist,{})
     if old.get('game_time',0)>state['time'] or old.get('session')!=key:old={}
     now=utc();ships,missing,funds=status_snapshot(state,old,now)
+    fleet={str(v['id']):{'id':v['id'],'name':v.get('name'),'order':v.get('order'),'source':'live'} for v in state.get('led_ships',[]) if personal(v) and v['id']!=state.get('player_ship',{}).get('id')}
+    if roster.get('ok'):
+        fleet.update({str(v['id']):{'id':v['id'],'name':v.get('name'),'order':str(v.get('job'))+'/'+str(v.get('intent')),'source':'autosave'} for v in roster.get('unseen',[])})
     damage=damage_snapshot(state,old.get('fleet_damage',{}),now)
     fin=old.get('finance',{});error=None;summary={}
     try:
-        fin=metrics['sample'](ledger_module(),c,fin,ships)
+        fin=metrics['sample'](ledger_module(),c,fin,ships,fleet_ids=fleet)
         summary=dict(fin['summary']);summary['save_age_seconds']=round(time.time()-fin['saved'])
     except Exception as exc:error=str(exc)[:240]
     summary['error']=error
@@ -148,6 +151,8 @@ def monitor():
         fleet_damage=damage,
         confirmed_losses=confirmed,unassigned_historical_losses=archived,loss_note='Missing is not destroyed. No inferred replacement costs.')
     result['fleet_roster']=roster
+    rates=summary.get('all_order_income',{}); amounts=rates.get('per_ship',{})
+    result['all_order_income']={**rates,'complete_fleet':roster.get('ok',False),'reported_ships':len(fleet),'per_ship':[{**v,**amounts.get(k,{'gross_credits_per_game_hour':None}), 'verified_trade_margin_per_game_hour':summary.get('per_ship',{}).get(k,{}).get('partial_margin_per_game_hour')} for k,v in fleet.items()]}
     atomic(HEALTH,result);return result
 def selftest():
     state={'time':500,'player':{'credits':50000,'you_may_spend':0},'led_ships':[{'id':1,'stance':'own','owner':'','order':'Autotrade','hull':100,'armor':100,'sector':7,'cargo':{'ore':10}},{'id':2,'stance':'own','owner':'FACTION','order':'Autotrade'}],'places':[{'sector':{'id':7},'ships':[{'stance':'hostile'}]}]}
