@@ -110,7 +110,7 @@ function setup(base,healthBase=base){
   if(String(s.doing).startsWith('\u041a\u0443\u0440\u0441:'))return 'in_transit';
   return 'other';
  }
- function status(error){const h={ok:!error,enabled:data.enabled&&!fs.existsSync(path.join(healthBase,'mission-auto-paused.flag')),updated:new Date().toISOString(),managed:Object.values(data.managed),recent:data.history.slice(-12),observed:Object.values(data.observed),construction:data.construction??[],reputation:{active:Object.values(data.repActive??{}),recent:(data.repHistory??[]).slice(-20)},tradeModes:policy.snapshot(),hybridBoardSearch:data.hybridBoardSearch??null,dedicatedSearch:data.dedicatedSearch??null,idleReasons:Object.values(data.observed).map(x=>({id:x.id,reason:x.reason,since:x.changedAt})),support:data.support??null,supportJobs:Object.values(data.supportJobs??{}),timing:{jumpSamples:data.jumpSamples??{},deliverySamples:data.deliverySamples??{}},error:error||null};atomic(health,h);}
+ function status(error){const h={ok:!error,enabled:data.enabled&&require('./bridge-profile').read(healthBase).missions&&!fs.existsSync(path.join(healthBase,'mission-auto-paused.flag')),updated:new Date().toISOString(),managed:Object.values(data.managed),recent:data.history.slice(-12),observed:Object.values(data.observed),construction:data.construction??[],reputation:{active:Object.values(data.repActive??{}),recent:(data.repHistory??[]).slice(-20)},tradeModes:policy.snapshot(),hybridBoardSearch:data.hybridBoardSearch??null,dedicatedSearch:data.dedicatedSearch??null,idleReasons:Object.values(data.observed).map(x=>({id:x.id,reason:x.reason,since:x.changedAt})),support:data.support??null,supportJobs:Object.values(data.supportJobs??{}),timing:{jumpSamples:data.jumpSamples??{},deliverySamples:data.deliverySamples??{}},error:error||null};atomic(health,h);}
  async function native(read,n,a={}){return read(n,{...a,pilot:'RED'});}
  async function wareId(read,label){if(!wares){const r=await native(read,'options',{about:'wares'});if(!r.ok)return null;wares=new Map((r.options?.wares_a_factory_can_make||[]).map(w=>[norm(w.name),w.ware]));}return wares.get(norm(label));}
  async function sealedPlan(read,st,p,ship,info){
@@ -223,7 +223,7 @@ function setup(base,healthBase=base){
   if(changed)atomic(file,a);
  }
  async function tick(read,perform,approved=null){
-  budget=4;if(!data.enabled||fs.existsSync(path.join(healthBase,'mission-auto-paused.flag'))){status();return;}
+  budget=4;if(!require('./bridge-profile').read(healthBase).missions||!data.enabled||fs.existsSync(path.join(healthBase,'mission-auto-paused.flag'))){status();return;}
   const a=await native(read,'state'),b=await native(read,'missions');if(!a.ok||!b.ok||!a.state?.you_lead?.whole_company||!Array.isArray(b.missions?.active))throw Error('Game state/mission authority unavailable');
   const st=a.state,m=b.missions,active=m.active,ships=st.led_ships||[],now=Date.now(),modes=policy.snapshot(),mode=id=>approved&&!approved(id)?"only":policy.mode(id,modes);
   refreshRoles();
