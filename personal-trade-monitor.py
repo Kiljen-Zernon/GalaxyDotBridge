@@ -3,6 +3,9 @@ No orders, no game modifications, no power or restart controls."""
 import collections, datetime as dt, importlib.util, json, math, os, pathlib, subprocess, sys, time, tempfile
 ROOT=pathlib.Path(__file__).resolve().parent
 PERIOD=60
+def current_period():
+    status=read(ROOT/'status.json',{})
+    return 30 if status.get('profile')=='lite' else PERIOD
 HEALTH=ROOT/'personal-trade-health.json'
 HISTORY=ROOT/'personal-trade-history.json'
 def read(p,default=None):
@@ -187,7 +190,8 @@ def watch():
                 failures+=1
                 atomic(HEALTH,{'ok':False,'updated':utc(),'read_only':True,'orders_sent':0,'error':str(e),'pid':os.getpid(),'consecutive_failures':failures})
                 if failures>=4:time.sleep(30)
-            time.sleep(max(1,PERIOD-(time.monotonic()-started)))
+            while time.monotonic()-started<current_period():
+                time.sleep(min(1,max(0.1,current_period()-(time.monotonic()-started))))
     finally:lock.seek(0);msvcrt.locking(lock.fileno(),msvcrt.LK_UNLCK,1);lock.close()
 if __name__=='__main__':
     if '--selftest' in sys.argv:selftest()
