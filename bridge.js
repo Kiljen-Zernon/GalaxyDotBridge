@@ -95,6 +95,7 @@ async function main(){
  const rpc=(method,params,timeout=10000)=>new Promise((resolve,reject)=>{const id=seq++;const timer=setTimeout(()=>{pending.delete(id);reject(Error('Game response timed out; do not replay an order automatically'))},timeout);pending.set(id,{resolve,reject,timer});child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n',e=>{if(e){clearTimeout(timer);pending.delete(id);reject(e)}});});
  const tool=async(name,args={},probe=false)=>{
   const start=Date.now();
+  if(name==='order'&&!profileControl.read(base).missions&&(origin==='mission'||origin==='doctrine'&&['take_mission','do_mission','fly_mission','leave_mission','abort_mission'].includes(args.order)))return {ok:false,error:'Automatic missions disabled by lite profile'};
   if(name==='order'&&dispatchDeadline&&start+10500>dispatchDeadline)throw Error('Order deadline exhausted before send; reconcile');
   if(name==='order'&&requestShip!==undefined){
    if(args.ship!==requestShip)throw Error('Order target changed');
@@ -254,7 +255,7 @@ async function main(){
  setInterval(gameChatTick,1000);
  let lastMissionTick=0;
  async function missionAutoTick(){
-  if(busy||draining()||!red.ready()||!joined||!connected||!missionAuto||Date.now()-lastMissionTick<(profile.name==='lite'?Math.min(missionAuto.interval(),30000):missionAuto.interval())||fs.readdirSync(q).some(x=>x.endsWith('.request.json')))return;
+  if(busy||draining()||!red.ready()||!joined||!connected||!missionAuto||Date.now()-lastMissionTick<(profile.name==='lite'?Math.min(missionAuto.interval(),15000):missionAuto.interval())||fs.readdirSync(q).some(x=>x.endsWith('.request.json')))return;
   lastMissionTick=Date.now();
   busy=true;
   try{
@@ -262,10 +263,10 @@ async function main(){
     origin='doctrine';const a=await tool('state',{pilot:'RED'}),m=await tool('missions',{pilot:'RED'});
     if(a.ok&&m.ok&&Array.isArray(m.missions?.active)&&context?.continuous){
      const enroll=ship=>{const v=auth.personal(latest,ship.id),modes=tradePolicy.snapshot();if(!v||auth.identifyShip(v)!==auth.identifyShip(ship)||modes[ship.id]&&modes[ship.id]!=='hybrid')return;if(!modes[ship.id])tradePolicy.set(ship.id,'hybrid');orderEpoch=red.epoch();requestKey=context.key;authorizeMode({ship:ship.id,tradeMode:'hybrid'});};
-     if(await fleetDoctrine.tick((name,args={})=>tool(name,{...args,pilot:'RED'}),perform,a.state,m.missions,enroll))return;
+     if(await fleetDoctrine.tick((name,args={})=>tool(name,{...args,pilot:'RED'}),perform,a.state,m.missions,profile.missions?enroll:null))return;
     }
    }
-   origin='mission';await missionAuto.tick(cachedRead,perform,approved)
+   if(!profile.missions){missionAuto.status();return}origin='mission';await missionAuto.tick(cachedRead,perform,approved)
   }catch(e){try{missionAuto.status(e.message)}catch{}}
   finally{origin='direct';busy=false}
  }
