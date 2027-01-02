@@ -45,9 +45,10 @@ function setup(base,sessionDir=base){
  function authorization(st,args){const c=config(),v=auth.personal(st,args?.ship);return c.enabled&&!!v&&!!pending&&!(args.order==='dock'&&dockInProgress(v))&&pending.tag===auth.identifyShip(v)&&pending.sector===v.sector&&pending.order===v.order&&JSON.stringify(pending.cargo)===JSON.stringify(v.cargo)&&JSON.stringify(pending.args)===JSON.stringify(Object.fromEntries(Object.entries(args).filter(([k])=>k!=='pilot')))&&role(v,c)===pending.role;}
  async function tick(read,perform,st,m,enroll,now=Date.now()){
   const c=config();if(!c.enabled||!Array.isArray(m?.active))return false;
-  const rows=fleet(st,c),scouting=threshold(rows),occupied=new Set();
+  const missionsEnabled=require('./bridge-profile').read(base).missions;
+  const rows=fleet(st,c),scouting=missionsEnabled&&threshold(rows),occupied=new Set();
   for(const {s,r} of rows){const tag=auth.identifyShip(s),prev=data.ships[s.id];if(!prev||prev.tag!==tag)data.ships[s.id]={tag,order:s.order,lastExternal:now};else if(s.order!==prev.order){prev.order=s.order;if(s.order!==prev.expected){prev.lastExternal=now;if(r==='tradeDrone'&&s.docked_at!==data.stations[s.id])delete data.stations[s.id];}prev.expected=null;}
-   if(r==='combatTrader'&&enroll)enroll(s);if(r==='tradeDrone'&&Number.isSafeInteger(s.docked_at))occupied.add(s.docked_at);if(r==='tradeDrone'&&Number.isSafeInteger(data.stations[s.id]))occupied.add(data.stations[s.id]);
+   if(missionsEnabled&&r==='combatTrader'&&enroll)enroll(s);if(r==='tradeDrone'&&Number.isSafeInteger(s.docked_at))occupied.add(s.docked_at);if(r==='tradeDrone'&&Number.isSafeInteger(data.stations[s.id]))occupied.add(data.stations[s.id]);
   }
   for(const k of Object.keys(data.ships))if(!rows.some(x=>String(x.s.id)===k)){delete data.ships[k];delete data.stations[k];}
   save();
@@ -67,7 +68,7 @@ function setup(base,sessionDir=base){
    try{const z=await perform('order',args);if(z?.ok){data.ships[s.id].expected=ackOrder(args,z);if(args.order==='take_mission')data.ships[s.id].managedMission=args.id;if(r==='tradeDrone'&&args.order==='dock')data.stations[s.id]=args.station;if(r==='tradeDrone'&&args.order==='auto_trade')delete data.stations[s.id];save();return true;}return false;}finally{pending=null;}
   }
   // Preserve in-progress missions: advance only known, current native corvette stages.
-  for(const {s,r} of rows.filter(x=>x.r==='corvette')){
+  if(missionsEnabled)for(const {s,r} of rows.filter(x=>x.r==='corvette')){
    const mission=active.find(x=>x.ship===s.id);if(!mission||!sound(s)||data.ships[s.id]?.managedMission!==mission.id)continue;
    const w=mission.where,key=JSON.stringify([mission.id,mission.objective,w]);if(!w||!['point','station'].includes(w.kind)||!Number.isSafeInteger(w.sector)||data.corvetteStages[s.id]===key||!(mission.seconds_left>0||mission.waits_for_its_briefing_at===w.station))continue;
    if(w.sector!==s.sector){const mp=await map(s.sector),rt=route(mp,s.sector,w.sector);if(!rt||rt.length<2||!localSafe(await place(rt[1])))continue;
@@ -81,7 +82,7 @@ function setup(base,sessionDir=base){
    if(order&&await send(s,r,{order,ship:s.id}))return true;
   }
   // Idle corvettes respect the last observed external order for ten real minutes.
-  for(const {s,r} of rows.filter(x=>x.r==='corvette')){
+  if(missionsEnabled)for(const {s,r} of rows.filter(x=>x.r==='corvette')){
    if(!sound(s)||active.some(x=>x.ship===s.id)||now-data.ships[s.id].lastExternal<600000)continue;
    const mp=await map(s.sector);
    const candidates=offers.filter(o=>suitable(o,s,r)).map(o=>({o,board:boards.find(b=>b.station===o.board)})).filter(x=>x.board).map(x=>({...x,route:route(mp,s.sector,x.board.sector)})).filter(x=>x.route&&x.o.offer_ends_in>(x.route.length-1)*180+420).sort((a,b)=>a.route.length-b.route.length||a.o.offer_ends_in-b.o.offer_ends_in);
