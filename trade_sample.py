@@ -82,14 +82,33 @@ def risk(state,v):
         if not isinstance(ships,list) or s.get('stance') not in ('own','friendly','neutral'):unknown=True
         if i+1<len(route) and route[i+1] not in (s.get('gates_to') or []):unknown=True
     return {'route':'unknown' if unknown else 'observed_clear'}
-def sample(m,c,old,ships,now=time.time):
+def all_order_income(rows, ids, end):
+    """Actual income ledger receipts by ship, independent of order issuer."""
+    begin=end-3600
+    complete=bool(rows) and min(r['time'] for r in rows)<=begin
+    ids={int(i) for i in ids}
+    buckets={str(i):{'receipt_count':0,'gross_receipts':0,'by_kind':{}} for i in ids}
+    unassigned=0
+    for r in rows:
+        if not begin<r['time']<=end or r['amount']<=0:continue
+        if r['ship'] not in ids:
+            if r['ship']<=0:unassigned+=r['amount']
+            continue
+        b=buckets[str(r['ship'])]; b['receipt_count']+=1; b['gross_receipts']+=r['amount']
+        k=str(r['kind']); b['by_kind'][k]=b['by_kind'].get(k,0)+r['amount']
+    for b in buckets.values():
+        b['gross_receipts']=round(b['gross_receipts'],2)
+        b['gross_credits_per_game_hour']=b['gross_receipts'] if complete else None
+    return dict(full_window=complete,game_seconds=3600,window_start=begin,window_end=end,per_ship=buckets,unassigned_receipts=round(unassigned,2),note='Actual income receipts, NOT net profit. Current order is a separate observation; older receipts cannot establish income of a newly changed order.')
+def sample(m,c,old,ships,now=time.time,fleet_ids=None):
     if not c.get('continuous'):raise ValueError('Continuity pending')
     files=[p for p in m.SAVES.glob('Sandbox_Auto*.sav') if re.fullmatch(r'Sandbox_Auto\d*\.sav',p.name)]
     if not files:raise ValueError('Waiting for autosave')
     f=max(files,key=lambda p:p.stat().st_mtime);st=f.stat()
     stamp=[f.name,st.st_size,st.st_mtime_ns]
     if now()-st.st_mtime>900:raise ValueError('Stale autosave')
-    if old.get('stamp')==stamp and old.get('last_gt',0)<=c['time']:return old
+    all_ids={int(i) for i in (fleet_ids if fleet_ids is not None else ships)}
+    if old.get('stamp')==stamp and old.get('last_gt',0)<=c['time'] and set(old.get('fleet_ids',[]))==all_ids:return old
     path,before,rows,profit=m.read()
     if path!=f or [path.name,before.st_size,before.st_mtime_ns]!=stamp:raise ValueError('Save changed')
     guard(c,before,rows)
@@ -107,8 +126,9 @@ def sample(m,c,old,ships,now=time.time):
     closed=[x for x in lots if tag(x) not in active]
     # Lower bound for rates is the stable save window; trade events are not a clock.
     summary=reconcile(rows,closed,baseline,gt,before.st_mtime-start,ids)
+    summary['all_order_income']=all_order_income(rows,all_ids,end)
     summary.update(open_verified_lots=len(current),native_global_trade_profit=profit,saved_at=before.st_mtime,
         campaign_id=c.get('native'),continuity='native + observed' if c['known'] else 'session evidence only',ledger_end=end,
         matched_sales_count=sum(x['matched_count'] for x in summary['per_ship'].values()))
     return dict(stamp=stamp,baseline=baseline,start=start,last_gt=gt,end=end,saved=before.st_mtime,ids=list(ids),
-        active=list(active),lots=lots,summary=summary)
+        active=list(active),lots=lots,summary=summary,fleet_ids=sorted(all_ids))
