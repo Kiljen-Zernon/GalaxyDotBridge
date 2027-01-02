@@ -59,6 +59,7 @@ async function main(){
   console.log(JSON.stringify({ok:false,error:'No response in 90s; do not retry an order before checking actual game state',request_id:id,operationId:request.operationId||id}));process.exitCode=2;return;
  }
  if(mode!=='serve')throw Error('Expected serve, call or selftest');
+ const profileControl=require('./bridge-profile');let profile=profileControl.read(base);
  const bridgeToken=crypto.randomBytes(32).toString('hex');
  let child=null,reopen=0,transportFailures=0,red,orderEpoch=null;
  let seq=1, pending=new Map(), joined=false, connected=false, busy=false, joinCapabilities=null;
@@ -137,7 +138,7 @@ async function main(){
   joined=connected&&red.ready();joinCapabilities=red.caps();status(joined?null:red.snapshot().reason);
  }
  red=recovery.setup({base,onVerified:scoped,call:(n,a)=>tool(n,a,true),invalidate:perf.invalidate,write:writeAtomic,notify:syncRed});
- let lastStatusError=null;function status(error){if(error!==undefined)lastStatusError=error||null;try{writeAtomic(path.join(base,'status.json'),{pid:process.pid,adapter:connected,joined:connected&&red.ready(),...red.snapshot(),scope:context?.key,knownCampaign:context?.known,watch:watch.info(),busy,updated:new Date().toISOString(),error:lastStatusError})}catch{}}
+ let lastStatusError=null;function status(error){if(error!==undefined)lastStatusError=error||null;try{writeAtomic(path.join(base,'status.json'),{pid:process.pid,adapter:connected,joined:connected&&red.ready(),...red.snapshot(),scope:context?.key,knownCampaign:context?.known,profile:profile.name,profileSettings:profile,watch:watch.info(),busy,updated:new Date().toISOString(),error:lastStatusError})}catch{}}
  const draining=()=>fs.existsSync(path.join(base,'restart.request'));
  const grants=new Map();
  function authorizeMode(a){
@@ -231,19 +232,19 @@ async function main(){
   try{return await cachedRead(n,a)}finally{busy=false}
  }
  async function monitor(){
-  if(monitorRunning||draining()||!red.ready()||!joined||!connected)return;
+  if(!profile.factionMonitor||monitorRunning||draining()||!red.ready()||!joined||!connected)return;
   monitorRunning=true;
   try{await factionControl.observe(monitorRead,base);writeAtomic(path.join(base,'monitor-health.json'),{ok:true,updated:new Date().toISOString()});}
   catch(e){try{writeAtomic(path.join(base,'monitor-health.json'),{ok:false,updated:new Date().toISOString(),error:e.message});}catch{}}
   finally{monitorRunning=false}
  }
- setInterval(scan,750);setInterval(()=>{joined=connected&&red.ready();status();
+ setInterval(scan,750);setInterval(()=>{if(!busy&&!monitorRunning)profile=profileControl.read(base);joined=connected&&red.ready();status();
   try{if(draining()&&!busy&&!monitorRunning&&!pending.size)writeAtomic(path.join(base,'restart.ready'),{pid:process.pid,nonce:fs.readFileSync(path.join(base,'restart.request'),'utf8')});}catch(e){status(e.message)}
  },2000);
  setInterval(()=>{try{perf.status()}catch{}},30000);
  let lastWaitAt=0,lastHistoryPoll=0;
  async function gameChatTick(){
-  if(busy||draining()||!red.ready()||!joined||!connected||red.due()||monitorRunning||Date.now()-lastWaitAt<250)return;
+  if(!profile.chat||busy||draining()||!red.ready()||!joined||!connected||red.due()||monitorRunning||Date.now()-lastWaitAt<250)return;
   if(fs.readdirSync(q).some(x=>x.endsWith('.request.json')))return;
   busy=true;
   try{lastWaitAt=Date.now();const event=await tool('wait',{pilot:'RED',seconds:6});if(!event?.ok||!red.ready())throw Error(event?.error||'RED heartbeat failed');if(Date.now()-lastHistoryPoll>=10000&&!red.due()&&!fs.readdirSync(q).some(x=>x.endsWith('.request.json'))){lastHistoryPoll=Date.now();await tool('state',{pilot:'RED'});}await chat.processOne(perform);chat.stat();}
@@ -253,7 +254,7 @@ async function main(){
  setInterval(gameChatTick,1000);
  let lastMissionTick=0;
  async function missionAutoTick(){
-  if(busy||draining()||!red.ready()||!joined||!connected||!missionAuto||Date.now()-lastMissionTick<missionAuto.interval()||fs.readdirSync(q).some(x=>x.endsWith('.request.json')))return;
+  if(busy||draining()||!red.ready()||!joined||!connected||!missionAuto||Date.now()-lastMissionTick<(profile.name==='lite'?Math.min(missionAuto.interval(),30000):missionAuto.interval())||fs.readdirSync(q).some(x=>x.endsWith('.request.json')))return;
   lastMissionTick=Date.now();
   busy=true;
   try{
